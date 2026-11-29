@@ -411,7 +411,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useTournamentStore } from '../stores/tournament'
-import { webApi } from '../webApi'
+import { savedSession, webApi } from '../webApi'
 import type { Tournament } from '../types'
 import MatchCard from './MatchCard.vue'
 import { WEIGHT_CATEGORIES } from '../data/categories'
@@ -882,13 +882,28 @@ function particleStyle(i: number) {
   }
 }
 
-async function runWithCinematic(label: string, action: () => void) {
+async function runWithCinematic(label: string, action: () => Promise<void> | void) {
   drawingLabel.value = label
   isDrawing.value = true
-  await new Promise(r => setTimeout(r, 1800))
-  action()
-  await new Promise(r => setTimeout(r, 400))
-  isDrawing.value = false
+  try {
+    await new Promise(r => setTimeout(r, 1800))
+    await action()
+    await new Promise(r => setTimeout(r, 400))
+    return true
+  } catch (error: any) {
+    showToast(error?.message || 'قرعه‌کشی انجام نشد. دوباره تلاش کنید.', 'warning')
+    return false
+  } finally {
+    isDrawing.value = false
+  }
+}
+
+async function drawOnServer(tournamentId: string, weightCategory?: string) {
+  const updated = await webApi().call<Tournament>(`/tournaments/${tournamentId}/draw`, 'POST', {
+    type: drawType.value,
+    ...(weightCategory ? { weightCategory } : {}),
+  })
+  store.replaceFromServer(updated)
 }
 
 /* ==================== اکشن‌های قرعه‌کشی ==================== */
@@ -903,12 +918,16 @@ function confirmDrawAll() {
 async function handleDrawAll() {
   const id = store.currentTournamentId
   if (!id) return
-  await runWithCinematic('قرعه‌کشی همه وزن‌ها', () => {
-    const outcome = store.drawBracket(id, drawType.value)
-    if (outcome?.error) { alert(outcome.error); return }
+  const success = await runWithCinematic('قرعه‌کشی همه وزن‌ها', async () => {
+    if (savedSession()) await drawOnServer(id)
+    else {
+      const outcome = store.drawBracket(id, drawType.value)
+      if (outcome?.error) throw new Error(outcome.error)
+    }
     swapMode.value = false
     selectedSlot.value = null
   })
+  if (!success) return
   fitZoom()
   showToast('قرعه‌کشی همه وزن‌ها انجام شد.')
 }
@@ -930,10 +949,14 @@ async function handleDrawCategory(section: WeightSection) {
 async function handleDrawCategoryInternal(section: WeightSection) {
   const id = store.currentTournamentId
   if (!id) return
-  await runWithCinematic(`قرعه‌کشی وزن ${section.ordinal}  ${section.label}`, () => {
-    const outcome = store.drawBracketForCategory(id, section.cat, drawType.value)
-    if (outcome?.error) { alert(outcome.error); return }
+  const success = await runWithCinematic(`قرعه‌کشی وزن ${section.ordinal}  ${section.label}`, async () => {
+    if (savedSession()) await drawOnServer(id, section.cat)
+    else {
+      const outcome = store.drawBracketForCategory(id, section.cat, drawType.value)
+      if (outcome?.error) throw new Error(outcome.error)
+    }
   })
+  if (!success) return
   fitZoom()
   showToast(`قرعه‌کشی وزن ${section.ordinal} (${section.label}) انجام شد.`)
   await openFocus(section.key)

@@ -93,6 +93,26 @@ function storeFixture() {
   return { store, tournament }
 }
 
+test('a full browser cache does not hide a server-confirmed category draw', () => {
+  const { store, tournament } = storeFixture()
+  localStorage.setItem('tkd_session', JSON.stringify({ token: 'test', orgId: 'org', userId: 'user' }))
+  const before = localStorage.getItem('tkd_tournaments')
+  const storage = globalThis.localStorage
+  const savedSetItem = storage.setItem
+  storage.setItem = (key: string, value: string) => {
+    if (key === 'tkd_tournaments') throw new DOMException('Storage quota exceeded', 'QuotaExceededError')
+    savedSetItem(key, value)
+  }
+  try {
+    const matches = generateBracket([athlete(1), athlete(2)], '-54', 1, 'random')
+    const saved = { ...tournament, matches } as typeof tournament
+    store.replaceFromServer(saved)
+    assert.equal(store.tournaments[0].matches.length, 1)
+    assert.equal(store.tournaments[0].matches[0].side, 'final')
+    assert.equal(localStorage.getItem('tkd_tournaments'), before)
+  } finally { storage.setItem = savedSetItem }
+})
+
 test('manual swap waits for server and uses its saved numbers and revision', async () => {
   const { store, tournament } = storeFixture()
   tournament.revision = 7
