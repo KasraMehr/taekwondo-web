@@ -54,8 +54,16 @@ export const useTournamentStore = defineStore("tournament", () => {
 
     const currentTournamentId = ref<string | null>(null)
 
-    const save = () =>
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(tournaments.value))
+    const save = () => {
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(tournaments.value))
+        } catch (error) {
+            // In web mode the server is authoritative. A full browser cache must
+            // never turn a successful server mutation into a failed operation.
+            if (savedWebSessionExists() && error instanceof DOMException && error.name === 'QuotaExceededError') return
+            throw error
+        }
+    }
 
     const currentTournament = computed(
         () => tournaments.value.find((t) => t.id === currentTournamentId.value) ?? null
