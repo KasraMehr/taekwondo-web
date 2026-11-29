@@ -1,0 +1,14 @@
+<script setup lang="ts">
+defineProps<{ rows: { rank: number; name: string; clubName?: string; coachName?: string; weightCategory?: string; groupName?: string; totalPoints: number; gold: number; silver: number; bronze: number; wins: number; losses: number }[]; teams: boolean }>()
+</script>
+<template>
+  <ol class="ranking-list" :aria-label="teams ? 'رتبه‌بندی تیم‌ها' : 'رتبه‌بندی بازیکنان'">
+    <li v-for="(row, index) in rows" :key="index">
+      <div class="ranking-main"><span class="position" :class="{ podium: row.rank <= 3 }"><small>رتبه</small>{{ row.rank.toLocaleString('fa-IR') }}</span><div class="ranking-person"><strong>{{ row.name || 'آزاد' }}</strong><p v-if="!teams">{{ row.clubName || row.coachName || 'باشگاه ثبت نشده' }}<span v-if="row.weightCategory"> · وزن <b dir="ltr">{{ row.weightCategory }}</b></span></p><small v-if="row.groupName">{{ row.groupName }}</small></div><span class="ranking-points"><b>{{ row.totalPoints.toLocaleString('fa-IR') }}</b>امتیاز</span></div>
+      <div class="ranking-details"><span class="medal gold">{{ row.gold.toLocaleString('fa-IR') }} طلا</span><span class="medal">{{ row.silver.toLocaleString('fa-IR') }} نقره</span><span class="medal bronze">{{ row.bronze.toLocaleString('fa-IR') }} برنز</span><span class="record">{{ row.wins.toLocaleString('fa-IR') }} برد · {{ row.losses.toLocaleString('fa-IR') }} باخت</span></div>
+    </li>
+  </ol>
+</template>
+<style scoped>
+.ranking-list{list-style:none;padding:0 20px 20px;margin:0;display:grid;gap:10px}.ranking-list li{border:1px solid #dce5ed;border-radius:12px;padding:16px;background:white}.ranking-main{display:flex;align-items:center;gap:14px}.position{display:flex;flex-direction:column;align-items:center;justify-content:center;width:44px;min-height:48px;flex-shrink:0;border-radius:10px;background:#edf2f7;color:#3a587a;font-size:22px;font-weight:900}.position small{font-size:9px;font-weight:400}.position.podium{background:#fff0c8;color:#8a5d0b}.ranking-person{flex:1;min-width:0}.ranking-person strong{font-size:16px;overflow-wrap:anywhere;color:#183657}.ranking-person p,.ranking-person>small{font-size:11px;color:#64748b;margin-top:4px}.ranking-points{display:flex;flex-direction:column;align-items:center;color:#08795f;font-size:10px}.ranking-points b{font-size:25px}.ranking-details{display:flex;flex-wrap:wrap;align-items:center;gap:6px;border-top:1px solid #edf1f5;margin-top:12px;padding-top:12px;font-size:11px;color:#65788b}.medal{background:#f0f3f7;padding:4px 8px;border-radius:6px}.gold{background:#fff6df;color:#936415}.bronze{background:#fbede5;color:#955e3b}.record{margin-inline-start:auto}@media(max-width:640px){.ranking-list{padding:0 12px 12px}.ranking-list li{padding:12px}.ranking-main{gap:9px}.ranking-person strong{font-size:14px}.ranking-details{font-size:10px}}
+</style>
