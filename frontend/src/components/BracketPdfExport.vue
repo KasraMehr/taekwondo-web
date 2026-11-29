@@ -1,7 +1,7 @@
 <template>
   <p v-if="printError" role="alert" class="no-print rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{{ printError }}</p>
   <!-- دکمه اصلی چاپ -->
-  <div class="no-print flex flex-wrap gap-2" :class="publicTournament ? 'mb-4' : 'fixed bottom-6 left-6 z-50'">
+  <div v-if="!publicTournament" class="no-print flex flex-wrap gap-2" :class="publicTournament ? 'mb-4' : 'fixed bottom-6 left-6 z-50'">
   <button
       type="button"
       class="rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white shadow-xl transition hover:-translate-y-0.5 hover:bg-slate-800"
@@ -24,7 +24,7 @@
       :class="{ 'public-bracket': publicTournament }"
       dir="rtl"
   >
-    <section v-if="publicTournament && pages.length" class="no-print public-player-finder" aria-label="پیدا کردن بازی بازیکن">
+    <section v-if="publicTournament && pages.length && !hidePlayerFinder" class="no-print public-player-finder" aria-label="پیدا کردن بازی بازیکن">
       <div class="finder-heading"><div><h2>بازی‌های بازیکن خود را پیدا کنید</h2><p>نام بازیکن را بنویسید تا شمارهٔ بازی، حریف و مسیر بعدی او را ببینید.</p></div><span aria-hidden="true">⌕</span></div>
       <div class="finder-search"><label for="bracket-player-search">نام بازیکن</label><input id="bracket-player-search" v-model="playerQuery" type="search" placeholder="نام بازیکن را جستجو کنید…" autocomplete="off"></div>
       <div v-if="playerQuery && !selectedPlayer" class="finder-choices" aria-label="بازیکنان پیدا شده">
@@ -43,7 +43,8 @@
     </div>
     <!-- فیلتر وزن؛ در چاپ نمایش داده نمی‌شود -->
     <div
-        class="no-print sticky top-0 z-40 mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white/95 px-3 py-2.5 shadow-sm backdrop-blur"
+        class="no-print mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white/95 px-3 py-2.5 shadow-sm backdrop-blur"
+        :class="publicTournament ? 'public-weight-filter' : 'sticky top-0 z-40'"
     >
       <span class="ml-1 text-[11px] font-extrabold text-slate-500">
         فیلتر وزن:
@@ -148,8 +149,7 @@
       </header>
 
       <!-- براکت اصلی -->
-      <div v-if="publicTournament" class="no-print public-bracket-guide"><span>برای دیدن همهٔ بازی‌ها، داخل کادر جدول به طرفین و بالا و پایین حرکت کنید.</span><div><button type="button" @click="scrollBracket($event,1)" aria-label="حرکت به راست جدول">→</button><button type="button" @click="scrollBracket($event,-1)" aria-label="حرکت به چپ جدول">←</button></div></div>
-      <div class="bracket-scroll-container" :tabindex="publicTournament ? 0 : undefined" :role="publicTournament ? 'region' : undefined" :aria-label="publicTournament ? 'جدول بازی‌های وزن ' + page.cat : undefined">
+      <BracketViewport :enabled="!!publicTournament" :label="'جدول بازی‌های وزن ' + page.cat">
         <div
             class="bracket-stage"
             :class="`size-${page.displaySize}`"
@@ -186,6 +186,7 @@
                 >
                   <MatchBox
                       class="bracket-match-card"
+                      :class="{ 'selected-player-match': selectedAthleteId && (match.athlete1Id === selectedAthleteId || match.athlete2Id === selectedAthleteId) }"
                       :match="match"
                       :athletes="athletes"
                       :show-meta="!match.isBye"
@@ -226,6 +227,7 @@
                   <MatchBox
                       v-if="page.data.final"
                       class="bracket-match-card final-match-card"
+                      :class="{ 'selected-player-match': selectedAthleteId && (page.data.final.athlete1Id === selectedAthleteId || page.data.final.athlete2Id === selectedAthleteId) }"
                       :match="page.data.final"
                       :athletes="athletes"
                       :is-final="true"
@@ -339,6 +341,7 @@
                 >
                   <MatchBox
                       class="bracket-match-card"
+                      :class="{ 'selected-player-match': selectedAthleteId && (match.athlete1Id === selectedAthleteId || match.athlete2Id === selectedAthleteId) }"
                       :match="match"
                       :athletes="athletes"
                       :show-meta="!match.isBye"
@@ -351,13 +354,14 @@
             </div>
           </div>
         </div>
-      </div>
+      </BracketViewport>
       <footer class="bracket-page-footer">
         <span>{{ page.advanceHint || 'شناسه بازی: حرف زمین + شماره بازی  |  A20 = زمین A، بازی 20' }}</span>
         <strong>صفحه {{ toFaNumber(pageIndex + 1) }} از {{ toFaNumber(pages.length) }}</strong>
       </footer>
     </section>
   </div>
+  <details v-if="publicTournament && pages.length" class="no-print public-export-options"><summary>چاپ یا ذخیرهٔ جدول</summary><p>جدول وزن‌های انتخاب‌شده را چاپ کنید یا در پنجرهٔ چاپ به‌صورت PDF ذخیره کنید.</p><button type="button" @click="print()">چاپ {{selectedCategory === 'all' ? 'همه وزن‌ها' : getWeightLabel(selectedCategory)}}</button></details>
 </template>
 
 <script setup lang="ts">
@@ -366,10 +370,12 @@ import {
   defineComponent,
   h,
   nextTick,
+  watch,
   ref,
   type CSSProperties,
   type PropType,
 } from 'vue'
+import BracketViewport from './BracketViewport.vue'
 import { normalizeText } from '../utils/athleteImport'
 
 import { useTournamentStore } from '../stores/tournament'
@@ -458,7 +464,7 @@ type BracketPage = {
   groupTotal?: number
 }
 
-const props = defineProps<{ publicTournament?: Tournament }>()
+const props = defineProps<{ publicTournament?: Tournament; selectedAthleteId?: string; hidePlayerFinder?: boolean }>()
 const store = useTournamentStore()
 const printError = ref('')
 const printBusy = ref(false)
@@ -613,6 +619,7 @@ const officialCategories = computed<string[]>(() => {
 })
 
 const selectedCategory = ref<string>('all')
+watch(() => props.selectedAthleteId, id => { selectedCategory.value = t.value?.athletes.find(a => a.id === id)?.weightCategory || 'all' }, { immediate: true })
 const playerQuery = ref('')
 const selectedPlayerId = ref<string | null>(null)
 const selectedPlayer = computed(() => athletes.value.find(player => player.id === selectedPlayerId.value) ?? null)
@@ -631,10 +638,6 @@ function routeOpponent(match: MatchLike): string {
   return athletes.value.find(player => player.id === otherId)?.name || 'حریف هنوز مشخص نشده'
 }
 function nextMatchTag(id: string): string { const next = t.value?.matches.find(match => match.id === id); return next ? matchTag(next) : 'در انتظار تعیین' }
-function scrollBracket(event: MouseEvent, direction: number) {
-  const section = (event.currentTarget as HTMLElement).closest('.category-page')
-  section?.querySelector('.bracket-scroll-container')?.scrollBy({left:direction * 360,behavior:'smooth'})
-}
 
 function isTrueBye(match: MatchLike): boolean {
   if (match.isBye === true) {
@@ -2566,4 +2569,17 @@ async function refreshPrintData(): Promise<boolean> {
 #bracket-print-root.public-bracket .bracket-scroll-container{max-height:55vh}
 .public-player-finder{padding:14px}
 }
+@media screen {
+  #bracket-print-root.public-bracket{background:transparent;padding:0;overflow:visible}
+  #bracket-print-root.public-bracket .category-page{border-radius:18px;border-color:#d5e1ed}
+  #bracket-print-root.public-bracket .pdf-header{background:#102a4e;color:#fff;border:0;padding:20px}
+  #bracket-print-root.public-bracket .header-title{color:white;font-size:19px}
+  #bracket-print-root.public-bracket .header-org,#bracket-print-root.public-bracket .header-part{color:#b8cce6}
+  #bracket-print-root.public-bracket .header-pill{background:#ffffff10!important;border-color:#ffffff30;color:#e4efff!important;border-radius:7px}
+  #bracket-print-root.public-bracket .header-print-btn{background:#ffffff10;color:#fff;border:1px solid #ffffff30;border-radius:8px;min-width:44px;min-height:40px}
+  #bracket-print-root.public-bracket .bracket-page-footer{background:#f8fafc;border-color:#e2e8f0;padding:12px 16px;color:#58718c;font-size:11px}
+  .public-weight-filter{padding:14px!important;border-color:#d5e1ed!important}
+}
+@media screen { #bracket-print-root.public-bracket .selected-player-match { outline:3px solid #0f9b72; outline-offset:5px; border-radius:5px; } }
+.public-export-options{padding:16px;background:white;border:1px solid #dce5ed;border-radius:12px;font-size:12px;color:#46627b}.public-export-options summary{cursor:pointer;font-weight:700}.public-export-options p{margin:10px 0}.public-export-options button{min-height:42px;padding:8px 14px;border-radius:8px;background:#173451;color:white;cursor:pointer}
 </style>

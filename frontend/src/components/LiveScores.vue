@@ -5,7 +5,7 @@ import type { MatchRound } from '../types'
 type CourtMatch={id:string;court:number;status:string;matchNumber:number|null;order:number}
 const props=defineProps<{tournamentId:string;names?:Map<string,{name:string}>;matches?:CourtMatch[];courts?:number}>()
 const selectedCourt=ref(0)
-const courtLabel=(court:number)=>String.fromCharCode(64+court)
+const courtLabel=(court:number)=>String.fromCharCode(64+Math.max(1,Math.min(26,court)))
 type Score={version:number;blueId:string;redId:string;activeRound:number;rounds:MatchRound[]}
 const scores=ref<Record<string,{score:Score;updatedAt:string}>>({}),error=ref('')
 let generation=0,timer:ReturnType<typeof setTimeout>|undefined,controller:AbortController|undefined
@@ -25,7 +25,7 @@ const cards=computed(()=>Object.entries(scores.value).filter(([,value])=>value.s
 
 const cardsByMatch=computed(()=>Object.fromEntries(cards.value.map(card=>[card.id,card])))
 
-const courtPanels=computed(()=>Array.from({length:Math.max(4,props.courts??4)},(_,i)=>{
+const courtPanels=computed(()=>Array.from({length:Math.max(1,props.courts??4)},(_,i)=>{
  const court=i+1
  const entries=cards.value.filter(card=>props.matches?.some(match=>match.id===card.id&&match.court===court&&match.status!=='completed'))
  return {court,enabled:court<=(props.courts??4),entries}
@@ -35,8 +35,8 @@ const matchNumber=(id:string)=>{const match=props.matches?.find(m=>m.id===id);re
 <template>
   <slot :scores="cardsByMatch" :error="error">
   <section v-if="matches" class="court-board" dir="rtl" aria-label="نتایج زنده زمین‌ها">
-<h2>نتایج لحظه‌ای <span>امتیاز جاری راند</span></h2>
-<div class="court-filters" aria-label="انتخاب زمین"><button :aria-pressed="selectedCourt===0" @click="selectedCourt=0">همه زمین‌ها</button><button v-for="court in Math.max(4,courts??4)" :key="court" :aria-pressed="selectedCourt===court" @click="selectedCourt=court">زمین {{courtLabel(court)}}</button></div>
+<h2><b><i aria-hidden="true"></i> روی زمین، همین حالا</b><span>امتیاز زندهٔ راند</span></h2>
+<div class="court-filters" aria-label="انتخاب زمین"><button :aria-pressed="selectedCourt===0" @click="selectedCourt=0">همه زمین‌ها</button><button v-for="court in Math.max(1,courts??4)" :key="court" :aria-pressed="selectedCourt===court" @click="selectedCourt=court">زمین {{courtLabel(court)}}</button></div>
 <p v-if="error" role="alert" class="live-error">{{error}}</p>
 <div class="court-grid" :class="{single:selectedCourt}" dir="ltr"><article v-for="panel in courtPanels" :key="panel.court" class="court-panel" dir="rtl"><header><b>زمین {{courtLabel(panel.court)}}</b><span>{{panel.entries.length?'● زنده':'آماده'}}</span></header><div v-for="card in panel.entries" :key="card.id" class="court-game"><p class="round-label">بازی {{courtLabel(panel.court)}}{{matchNumber(card.id)}} · راند {{card.round.number}}</p><div class="score-row blue"><span>{{names?.get(card.score.blueId)?.name||'آبی'}}</span><strong>{{card.totals.blue}}</strong></div><div class="score-row red"><span>{{names?.get(card.score.redId)?.name||'قرمز'}}</span><strong>{{card.totals.red}}</strong></div></div><p v-if="!panel.entries.length" class="court-empty">{{panel.enabled?'هنوز امتیاز زنده‌ای ثبت نشده':'این زمین در مسابقه فعال نیست'}}</p></article></div>
 <p class="live-note">امتیازها خودکار به‌روز می‌شوند؛ نتیجهٔ نهایی در فهرست بازی‌ها ثبت می‌شود.</p>
@@ -73,4 +73,13 @@ const matchNumber=(id:string)=>{const match=props.matches?.find(m=>m.id===id);re
 @media(min-width:700px){.court-grid{aspect-ratio:auto;min-height:380px}}
 @media(max-width:400px){.court-board{padding:10px}.court-grid{gap:6px}.court-filters button{padding:6px 8px;font-size:12px}.score-row{padding:7px 6px;margin:4px}.score-row span{font-size:12px}.score-row strong{font-size:24px}.court-panel header{padding:8px;font-size:13px}.court-empty{padding:20px 8px}}
 @media print{.court-board{display:none}}
+.court-board{padding:22px;border:1px solid #cbdfe3;border-radius:20px;background:linear-gradient(135deg,#e6f5f0,#f8fbff 65%)}
+.court-board h2{font-size:21px;color:#123451}.court-board h2 b{display:flex;align-items:center;gap:10px}.court-board h2 i{width:9px;height:9px;border-radius:50%;background:#08a97c;box-shadow:0 0 0 5px #08a97c15}.court-board h2 span{color:#56778a}
+.court-filters{margin:18px 0 14px;gap:7px}.court-filters button{background:#fff;border-color:#d2e3e7;color:#42627d;border-radius:22px;min-height:40px;font-size:12px}.court-filters button[aria-pressed=true]{background:#123451;border-color:#123451}
+.court-grid{aspect-ratio:auto;min-height:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}.court-grid.single{grid-template-columns:1fr}
+.court-panel{background:#fff;border:1px solid #cedeea;border-radius:14px}.court-panel header{background:#112b4b;border:0;color:#fff;padding:12px 14px}.court-panel header span{color:#7ef0ce;font-weight:700}.court-game{padding:7px 4px 9px}.court-game+.court-game{border-top:1px solid #e2e8f0}.round-label{color:#5a718b;font-weight:700;font-size:11px;padding:5px 0 9px}
+.score-row{min-height:52px;padding:9px 12px;margin:5px 6px;border-radius:9px}.score-row span{font-weight:700;font-size:13px}.score-row strong{font-size:32px;font-variant-numeric:tabular-nums;flex-shrink:0}.blue{background:#e8f1ff;color:#1551a2;border-right:3px solid #397de0}.red{background:#fff0f3;color:#b2264a;border-right:3px solid #e1486d}
+.court-empty{padding:22px 14px;font-size:12px;line-height:1.9;color:#6a8095}.live-note{font-size:11px;color:#5a7a83;margin-top:14px}
+@media(max-width:640px){.court-board{padding:15px;border-radius:16px}.court-board h2{font-size:17px;flex-wrap:wrap}.court-board h2 span{font-size:10px}.court-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.court-grid.single{grid-template-columns:1fr}.court-panel header{padding:10px;font-size:12px}.court-panel header span{font-size:9px}.score-row{padding:7px;margin:4px 3px;gap:4px}.score-row span{font-size:11px}.score-row strong{font-size:26px}.court-empty{padding:18px 10px;font-size:11px}}
+@media(max-width:360px){.court-grid{grid-template-columns:1fr}}
 </style>
