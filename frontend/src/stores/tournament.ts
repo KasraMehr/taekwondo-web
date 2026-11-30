@@ -90,12 +90,14 @@ export const useTournamentStore = defineStore("tournament", () => {
         return updated
     }
 
-    async function applyMatchNumbering(tournamentId: string, previewRevision?: number) {
+    async function applyMatchNumbering(tournamentId: string, previewRevision?: number, numberableDays?: number[]) {
         const revision = previewRevision ?? tournaments.value.find(t => t.id === tournamentId)?.revision
-        const updated = await webApi().call<Tournament>(`/tournaments/${tournamentId}/numbering`, 'POST', undefined, { revision })
-        const playable = updated.matches.filter(m => !m.isBye)
+        const dayQuery = numberableDays?.length === 1 ? `?day=${numberableDays[0]}` : ''
+        const updated = await webApi().call<Tournament>(`/tournaments/${tournamentId}/numbering${dayQuery}`, 'POST', undefined, { revision })
+        const days = new Set(numberableDays ?? [])
+        const playable = updated.matches.filter(m => !m.isBye && (days.size === 0 || days.has(m.day ?? 1)))
         if (!playable.length || playable.some(m => !m.matchNumber || m.matchNumber < 1)) {
-            throw new Error('سرور شمارهٔ معتبر برای همهٔ بازی‌ها برنگرداند؛ شماره‌گذاری ثبت نشده است')
+            throw new Error('سرور شمارهٔ معتبر برای بازی‌های روز آماده برنگرداند؛ شماره‌گذاری ثبت نشده است')
         }
         replaceFromServer(updated)
         return updated

@@ -116,13 +116,17 @@ func allDrawsComplete(t *Tournament) bool {
 
 // Numbering runs only after the entire event's draws are complete. Preview has no writes.
 func (s *tournamentService) NumberMatches(ctx context.Context, id string, preview bool) (*Tournament, error) {
-	return s.numberMatchesWithPriority(ctx, id, preview, nil, nil, nil)
+	return s.numberMatchesWithPriority(ctx, id, preview, nil, nil, nil, 0)
+}
+
+func (s *tournamentService) NumberMatchesForDay(ctx context.Context, id string, preview bool, day int) (*Tournament, error) {
+	return s.numberMatchesWithPriority(ctx, id, preview, nil, nil, nil, day)
 }
 
 // NumberMatchesWithPriority applies a validated AI suggested category priority.
 // All bracket, rest, court and number constraints still use the normal scheduler.
 func (s *tournamentService) NumberMatchesWithPriority(ctx context.Context, id string, preview bool, priority []string) (*Tournament, error) {
-	return s.numberMatchesWithPriority(ctx, id, preview, priority, nil, nil)
+	return s.numberMatchesWithPriority(ctx, id, preview, priority, nil, nil, 0)
 }
 
 type GuidedNumberingOptions struct {
@@ -134,16 +138,26 @@ type GuidedNumberingOptions struct {
 }
 
 func (s *tournamentService) NumberMatchesWithPlan(ctx context.Context, id string, preview bool, priority []string, courts map[string][]int, options *GuidedNumberingOptions) (*Tournament, error) {
-	return s.numberMatchesWithPriority(ctx, id, preview, priority, courts, options)
+	return s.numberMatchesWithPriority(ctx, id, preview, priority, courts, options, 0)
 }
 
-func (s *tournamentService) numberMatchesWithPriority(ctx context.Context, id string, preview bool, priority []string, courts map[string][]int, options *GuidedNumberingOptions) (*Tournament, error) {
+func (s *tournamentService) NumberMatchesWithPlanForDay(ctx context.Context, id string, preview bool, priority []string, courts map[string][]int, options *GuidedNumberingOptions, day int) (*Tournament, error) {
+	return s.numberMatchesWithPriority(ctx, id, preview, priority, courts, options, day)
+}
+
+func (s *tournamentService) numberMatchesWithPriority(ctx context.Context, id string, preview bool, priority []string, courts map[string][]int, options *GuidedNumberingOptions, day int) (*Tournament, error) {
 	t, err := s.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	if day > 0 {
+		if day > len(settingsFor(t).Schedule.Days) {
+			return nil, fmt.Errorf("%w: invalid event day", ErrInvalidTournamentInput)
+		}
+		return s.numberReadyDays(ctx, t, preview, priority, courts, options, day)
+	}
 	if len(settingsFor(t).Schedule.Days) > 1 && (!allDrawsComplete(t) || hasStartedMatches(t)) {
-		return s.numberReadyDays(ctx, t, preview, priority, courts, options)
+		return s.numberReadyDays(ctx, t, preview, priority, courts, options, 0)
 	}
 	if !allDrawsComplete(t) {
 		return nil, fmt.Errorf("%w: finish all weigh-ins and category draws before numbering", ErrMatchLocked)
@@ -272,14 +286,16 @@ func (s *tournamentService) numberMatchesWithPriority(ctx context.Context, id st
 // numberReadyDays schedules or replans only complete, unstarted event days.
 // This lets each day use guided numbering as soon as its own weigh-ins and
 // draws are ready, without waiting for or rewriting another event day.
-func (s *tournamentService) numberReadyDays(ctx context.Context, t *Tournament, preview bool, priority []string, courts map[string][]int, options *GuidedNumberingOptions) (*Tournament, error) {
+func (s *tournamentService) numberReadyDays(ctx context.Context, t *Tournament, preview bool, priority []string, courts map[string][]int, options *GuidedNumberingOptions, selectedDay int) (*Tournament, error) {
 	readiness := CheckDrawReadiness(t)
 	if t.CourtAssignment == nil {
 		t.CourtAssignment = map[string][]int{}
 	}
 	ready := map[int]bool{}
 	for _, day := range readiness.NumberableDays {
-		ready[day] = true
+		if selectedDay == 0 || day == selectedDay {
+			ready[day] = true
+		}
 	}
 	targetCategories := map[string]bool{}
 	for _, match := range t.Matches {

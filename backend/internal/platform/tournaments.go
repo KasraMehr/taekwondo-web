@@ -7,6 +7,17 @@ import (
 	"strings"
 )
 
+func numberingDay(r *Request) (int, error) {
+	if raw := r.C.Query("day"); raw != "" {
+		day, err := strconv.Atoi(raw)
+		if err != nil || day < 1 {
+			return 0, bad("invalid numbering day")
+		}
+		return day, nil
+	}
+	return 0, nil
+}
+
 func refreshLeagueStandings(r *Request, tournamentID string) error {
 	tournament, err := r.Service().GetByID(r.Context(), tournamentID)
 	if err != nil {
@@ -218,7 +229,11 @@ func (a *API) tournamentRoutes(org *gin.RouterGroup) {
 		if err := r.authorizeTournament(permTournamentsManage, r.C.Param("tournament")); err != nil {
 			return nil, err
 		}
-		return r.Service().NumberMatches(r.Context(), r.C.Param("tournament"), true)
+		day, err := numberingDay(r)
+		if err != nil {
+			return nil, err
+		}
+		return r.Service().NumberMatchesForDay(r.Context(), r.C.Param("tournament"), true, day)
 	}))
 	group.POST("/:tournament/numbering/ai/preview", a.route(true, true, func(r *Request) (any, error) {
 		if err := r.authorizeTournament(permTournamentsManage, r.C.Param("tournament")); err != nil {
@@ -245,7 +260,11 @@ func (a *API) tournamentRoutes(org *gin.RouterGroup) {
 				return nil, httpError{409, "AI numbering requires an automatic schedule; manual court positions are present"}
 			}
 		}
-		if _, err := r.Service().NumberMatchesWithPlan(r.Context(), id, true, nil, input.Courts, &input.Options); err != nil {
+		day, err := numberingDay(r)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := r.Service().NumberMatchesWithPlanForDay(r.Context(), id, true, nil, input.Courts, &input.Options, day); err != nil {
 			return nil, err
 		}
 		inventory := map[string]int(nil)
@@ -256,7 +275,7 @@ func (a *API) tournamentRoutes(org *gin.RouterGroup) {
 		if err != nil {
 			return nil, err
 		}
-		preview, err := r.Service().NumberMatchesWithPlan(r.Context(), id, true, plan.Priority, input.Courts, &input.Options)
+		preview, err := r.Service().NumberMatchesWithPlanForDay(r.Context(), id, true, plan.Priority, input.Courts, &input.Options, day)
 		if err != nil {
 			return nil, err
 		}
@@ -283,13 +302,21 @@ func (a *API) tournamentRoutes(org *gin.RouterGroup) {
 		if len(input.Priority) == 0 || input.Courts == nil {
 			return nil, bad("AI numbering plan is empty")
 		}
-		return r.Service().NumberMatchesWithPlan(r.Context(), r.C.Param("tournament"), false, input.Priority, input.Courts, &input.Options)
+		day, err := numberingDay(r)
+		if err != nil {
+			return nil, err
+		}
+		return r.Service().NumberMatchesWithPlanForDay(r.Context(), r.C.Param("tournament"), false, input.Priority, input.Courts, &input.Options, day)
 	}))
 	group.POST("/:tournament/numbering", a.route(true, true, func(r *Request) (any, error) {
 		if err := r.authorizeTournament(permTournamentsManage, r.C.Param("tournament")); err != nil {
 			return nil, err
 		}
-		return r.Service().NumberMatches(r.Context(), r.C.Param("tournament"), false)
+		day, err := numberingDay(r)
+		if err != nil {
+			return nil, err
+		}
+		return r.Service().NumberMatchesForDay(r.Context(), r.C.Param("tournament"), false, day)
 	}))
 	group.POST("/:tournament/rebalance", a.route(true, true, func(r *Request) (any, error) {
 		if err := r.authorizeTournament(permTournamentsManage, r.C.Param("tournament")); err != nil {
