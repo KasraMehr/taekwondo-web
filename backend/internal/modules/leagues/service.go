@@ -803,6 +803,89 @@ func (s *Service) SyncRoster(ctx context.Context, leagueID, tournamentID string)
 	return ts.GetByID(ctx, t.ID)
 }
 
+// AddMissingAthletes only appends active league members to a week's tournament.
+// Existing entries, draws, weigh-ins, and results are left untouched.
+func (s *Service) AddMissingAthletes(ctx context.Context, leagueID, tournamentID string) (int, error) {
+	ts := tournaments.NewTournamentService(tournaments.NewTournamentRepository(s.db, s.organizationID))
+	t, err := ts.GetByID(ctx, tournamentID)
+	if err != nil {
+		return 0, err
+	}
+	if t.LeagueID == nil || *t.LeagueID != leagueID || t.WeekID == nil {
+		return 0, ErrNotFound
+	}
+	rows, err := s.db.Query(ctx, `SELECT la.id::text,la.profile_id::text,a.name,la.club_name,la.coach_name,la.weight_category,la.ranking FROM league_athletes la JOIN athletes a ON a.id=la.profile_id LEFT JOIN league_teams lt ON lt.id=la.team_id WHERE la.league_id=$1 AND la.active AND (la.group_id=$2 OR (la.group_id IS NULL AND lt.group_id=$2) OR $2::uuid IS NULL) ORDER BY a.name`, leagueID, t.GroupID)
+	if err != nil {
+		return 0, err
+	}
+	type seed struct {
+		id, profile, name, club, coach, weight string
+		ranking                                *int
+	}
+	var seeds []seed
+	for rows.Next() {
+		var x seed
+		if err := rows.Scan(&x.id, &x.profile, &x.name, &x.club, &x.coach, &x.weight, &x.ranking); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		seeds = append(seeds, x)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	previous, err := s.previousWeekSeeds(ctx, t)
+	if err != nil {
+		return 0, err
+	}
+	existingIDs := map[string]bool{}
+	existingProfiles := map[string]bool{}
+	usedRanks := map[string]map[int]bool{}
+	for _, a := range t.Athletes {
+		existingIDs[a.ID] = true
+		if a.ProfileID != nil {
+			existingProfiles[*a.ProfileID] = true
+		}
+		if a.Ranking != nil {
+			if usedRanks[a.WeightCategory] == nil {
+				usedRanks[a.WeightCategory] = map[int]bool{}
+			}
+			usedRanks[a.WeightCategory][*a.Ranking] = true
+		}
+	}
+	added := 0
+	for _, x := range seeds {
+		if existingIDs[x.id] || existingProfiles[x.profile] {
+			continue
+		}
+		if ranks, ok := previous[x.weight]; ok {
+			x.ranking = nil
+			if rank, found := ranks[x.profile]; found {
+				x.ranking = &rank
+			}
+		}
+		if x.ranking != nil && usedRanks[x.weight][*x.ranking] {
+			x.ranking = nil
+		}
+		pid := x.profile
+		if _, err := ts.AddAthlete(ctx, t.ID, tournaments.AddAthleteInput{ID: x.id, ProfileID: &pid, Name: x.name, Club: x.club, Coach: x.coach, WeightCategory: x.weight, Ranking: x.ranking}); err != nil {
+			return 0, err
+		}
+		if x.ranking != nil {
+			if usedRanks[x.weight] == nil {
+				usedRanks[x.weight] = map[int]bool{}
+			}
+			usedRanks[x.weight][*x.ranking] = true
+		}
+		existingIDs[x.id] = true
+		existingProfiles[x.profile] = true
+		added++
+	}
+	return added, nil
+}
+
 func (s *Service) Publish(ctx context.Context, leagueID, tournamentID string) (*Standings, error) {
 	ts := tournaments.NewTournamentService(tournaments.NewTournamentRepository(s.db, s.organizationID))
 	t, err := ts.GetByID(ctx, tournamentID)
