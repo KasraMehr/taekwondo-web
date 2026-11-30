@@ -103,6 +103,16 @@ func (a *API) leagueRoutes(org *gin.RouterGroup) {
 		}
 		return r.LeagueService().SyncRoster(r.Context(), r.C.Param("league"), r.C.Param("tournament"))
 	}))
+	g.POST("/:league/tournaments/:tournament/sync-missing-athletes", a.route(true, true, func(r *Request) (any, error) {
+		if err := r.permit(permLeaguesManage); err != nil {
+			return nil, err
+		}
+		added, err := r.LeagueService().AddMissingAthletes(r.Context(), r.C.Param("league"), r.C.Param("tournament"))
+		if err != nil {
+			return nil, err
+		}
+		return gin.H{"added": added}, nil
+	}))
 	g.POST("/:league/tournaments/:tournament/publish", a.route(true, true, func(r *Request) (any, error) {
 		if err := r.permit(permLeaguesManage); err != nil {
 			return nil, err

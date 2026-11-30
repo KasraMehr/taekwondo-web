@@ -88,6 +88,8 @@ function tournamentOf(weekId: string, groupId: string | null | undefined): Tourn
 
 const showCreateTournament = ref(false);
 const submitting = ref(false);
+const syncingTournamentId = ref<string | null>(null);
+const syncMessages = ref<Record<string, string>>({});
 const newTournamentName = ref("");
 const newTournamentCourts = ref(2);
 
@@ -205,6 +207,25 @@ async function recalculatePoints() {
     alert("امتیازات محاسبه شد");
   } catch (e: any) { alert(e?.message || 'محاسبه امتیازات ناموفق بود') }
 }
+
+async function syncAthletes(week: StageWeek) {
+  const league = currentLeague.value;
+  const tournament = tournamentOf(week.id, activeGroupId.value);
+  if (!league || !tournament || syncingTournamentId.value) return;
+  syncingTournamentId.value = tournament.id;
+  syncMessages.value[week.id] = "";
+  try {
+    const result = await webApi().call<{ added: number }>(`/leagues/${league.id}/tournaments/${tournament.id}/sync-missing-athletes`, "POST");
+    await tournamentStore.refreshFromServer(tournament.id);
+    syncMessages.value[week.id] = result.added > 0
+      ? `${result.added} ورزشکار به فهرست این هفته اضافه شد. قرعه و نتایج قبلی تغییری نکرد.`
+      : "فهرست این هفته به‌روز است؛ ورزشکار جاافتاده‌ای پیدا نشد.";
+  } catch (e: any) {
+    syncMessages.value[week.id] = e?.message || "همگام‌سازی ورزشکاران ناموفق بود.";
+  } finally {
+    syncingTournamentId.value = null;
+  }
+}
 </script>
 
 <template>
@@ -275,7 +296,7 @@ async function recalculatePoints() {
           :key="week.id"
           class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
       >
-        <div class="flex items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h3 class="text-lg font-bold">
               {{ week.name }} — {{ activeGroup.name }}
@@ -290,7 +311,7 @@ async function recalculatePoints() {
             </p>
           </div>
 
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
             <button
                 @click="toggleLockWeek(week)"
                 :class="[
@@ -312,6 +333,15 @@ async function recalculatePoints() {
             </button>
 
             <button
+                v-if="tournamentOf(week.id, activeGroup.id)"
+                :disabled="syncingTournamentId !== null"
+                @click="syncAthletes(week)"
+                class="rounded-lg bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-700 ring-1 ring-blue-200 transition hover:bg-blue-100 disabled:cursor-wait disabled:opacity-50"
+            >
+              {{ syncingTournamentId === tournamentOf(week.id, activeGroup.id)?.id ? "در حال همگام‌سازی…" : "همگام‌سازی ورزشکاران" }}
+            </button>
+
+            <button
                 v-else
                 @click="createTournamentForWeek(week)"
                 class="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-blue-700"
@@ -320,6 +350,7 @@ async function recalculatePoints() {
             </button>
           </div>
         </div>
+        <p v-if="syncMessages[week.id]" class="mt-3 text-sm text-slate-600" role="status">{{ syncMessages[week.id] }}</p>
       </div>
     </div>
 
