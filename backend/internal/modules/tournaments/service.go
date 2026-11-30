@@ -101,6 +101,7 @@ type TournamentService interface {
 	NumberMatchesWithPlanForDay(context.Context, string, bool, []string, map[string][]int, *GuidedNumberingOptions, int) (*Tournament, error)
 	UpdateSettings(context.Context, string, TournamentSettings) (*Tournament, error)
 	RebalanceCourts(context.Context, string) (*Tournament, error)
+	RebalanceCourtsForDay(context.Context, string, int) (*Tournament, error)
 	ResetWeighIn(context.Context, string, string) (*TournamentAthlete, error)
 	ClearWeighInSignature(context.Context, string, string) (*TournamentAthlete, error)
 	ApproveAllWeighIns(context.Context, string) (*Tournament, error)

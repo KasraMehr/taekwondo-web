@@ -397,6 +397,51 @@ func (s *tournamentService) RebalanceCourts(ctx context.Context, id string) (*To
 	return t, nil
 }
 
+func (s *tournamentService) RebalanceCourtsForDay(ctx context.Context, id string, day int) (*Tournament, error) {
+	t, err := s.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if day < 1 || day > len(settingsFor(t).Schedule.Days) {
+		return nil, ErrInvalidTournamentInput
+	}
+	if hasStartedMatchesForDay(t, day) {
+		return nil, ErrMatchLocked
+	}
+	subset := *t
+	subset.Matches = nil
+	subset.CourtAssignment = map[string][]int{}
+	indices := []int{}
+	for i, match := range t.Matches {
+		if match.Day == day {
+			subset.Matches = append(subset.Matches, match)
+			indices = append(indices, i)
+		}
+	}
+	if len(indices) == 0 {
+		return nil, ErrMatchLocked
+	}
+	clearManualSchedule(&subset)
+	clearMatchNumbers(&subset)
+	if err := applyCourtPlan(&subset); err != nil {
+		return nil, err
+	}
+	for j, i := range indices {
+		t.Matches[i] = subset.Matches[j]
+	}
+	if t.CourtAssignment == nil {
+		t.CourtAssignment = map[string][]int{}
+	}
+	for category, courts := range subset.CourtAssignment {
+		t.CourtAssignment[category] = courts
+	}
+	t.UpdatedAt = time.Now().UTC()
+	if err := s.repository.Update(ctx, t); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
 func clearManualSchedule(t *Tournament) {
 	for i := range t.Matches {
 		t.Matches[i].MovedAt = nil

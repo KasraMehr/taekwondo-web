@@ -322,6 +322,13 @@ func (a *API) tournamentRoutes(org *gin.RouterGroup) {
 		if err := r.authorizeTournament(permTournamentsManage, r.C.Param("tournament")); err != nil {
 			return nil, err
 		}
+		day, err := numberingDay(r)
+		if err != nil {
+			return nil, err
+		}
+		if day > 0 {
+			return r.Service().RebalanceCourtsForDay(r.Context(), r.C.Param("tournament"), day)
+		}
 		return r.Service().RebalanceCourts(r.Context(), r.C.Param("tournament"))
 	}))
 	group.POST("/:tournament/matches/:match/start", a.route(true, true, func(r *Request) (any, error) {

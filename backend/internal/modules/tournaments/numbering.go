@@ -392,12 +392,15 @@ func (s *tournamentService) numberReadyDays(ctx context.Context, t *Tournament, 
 			settings.Numbering.StartAt = maximum + 1
 			dayTournament.Settings = &settings
 		}
-		if hasManualSchedule(&dayTournament) && (courts != nil || len(priority) > 0) {
+		manual := hasManualSchedule(&dayTournament)
+		if manual && (courts != nil || len(priority) > 0) {
 			return nil, fmt.Errorf("%w: guided numbering requires an automatic court schedule", ErrMatchLocked)
 		}
 		clearMatchNumbers(&dayTournament)
 		dayCourts := map[string][]int(nil)
-		if courts == nil {
+		if manual {
+			// Keep the approved court and order; only compute times and numbers.
+		} else if courts == nil {
 			if err := applyCourtPlan(&dayTournament); err != nil {
 				return nil, err
 			}
@@ -417,7 +420,7 @@ func (s *tournamentService) numberReadyDays(ctx context.Context, t *Tournament, 
 				dayPriority = append(dayPriority, category)
 			}
 		}
-		if err := buildScheduleTimelineWithPlan(&dayTournament, false, dayPriority, dayCourts); err != nil {
+		if err := buildScheduleTimelineWithPlan(&dayTournament, manual, dayPriority, dayCourts); err != nil {
 			return nil, err
 		}
 		if err := assignMatchNumbers(&dayTournament); err != nil {

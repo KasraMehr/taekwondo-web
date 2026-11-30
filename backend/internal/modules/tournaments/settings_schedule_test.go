@@ -410,3 +410,70 @@ func TestNumberSecondDayWithoutTouchingUnplayedFirstDay(t *testing.T) {
 		}
 	}
 }
+
+func TestRebalanceSecondDayPreservesFirstDayNumbers(t *testing.T) {
+	ctx := context.Background()
+	s, r, id := newFixture(t)
+	settings := settingsFor(r.value)
+	settings.Schedule.Days = append(settings.Schedule.Days, EventDay{Day: 2, Date: "2026-10-02", Label: "روز دوم"})
+	settings.Schedule.DayAssignment = "alternating"
+	if _, err := s.UpdateSettings(ctx, id, settings); err != nil {
+		t.Fatal(err)
+	}
+	enter(t, s, id, "-54", 4)
+	enter(t, s, id, "-58", 4)
+	for _, category := range []string{"-54", "-58"} {
+		if _, err := s.DrawBracketForCategory(ctx, id, category, "ranking"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.NumberMatchesForDay(ctx, id, false, 1); err != nil {
+		t.Fatal(err)
+	}
+	before := append([]Match(nil), r.value.Matches...)
+	if _, err := s.RebalanceCourtsForDay(ctx, id, 2); err != nil {
+		t.Fatal(err)
+	}
+	for i, match := range r.value.Matches {
+		if match.Day == 1 && !reflect.DeepEqual(match, before[i]) {
+			t.Fatal("rebalance changed first-day match or number")
+		}
+	}
+}
+
+func TestNumberManualSecondDayWithoutRebalance(t *testing.T) {
+	ctx := context.Background()
+	s, r, id := newFixture(t)
+	settings := settingsFor(r.value)
+	settings.Schedule.Days = append(settings.Schedule.Days, EventDay{Day: 2, Date: "2026-10-02", Label: "روز دوم"})
+	settings.Schedule.DayAssignment = "alternating"
+	if _, err := s.UpdateSettings(ctx, id, settings); err != nil {
+		t.Fatal(err)
+	}
+	enter(t, s, id, "-58", 4)
+	if _, err := s.DrawBracketForCategory(ctx, id, "-58", "ranking"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for i := range r.value.Matches {
+		if r.value.Matches[i].Day == 2 && !lifecycleIsBye(&r.value.Matches[i]) {
+			r.value.Matches[i].MovedAt = &now
+			break
+		}
+	}
+	before := append([]Match(nil), r.value.Matches...)
+	if _, err := s.NumberMatchesForDay(ctx, id, false, 2); err != nil {
+		t.Fatal(err)
+	}
+	for i, match := range r.value.Matches {
+		if match.Day != 2 || lifecycleIsBye(&match) {
+			continue
+		}
+		if match.Court != before[i].Court || match.Order != before[i].Order || !reflect.DeepEqual(match.MovedAt, before[i].MovedAt) {
+			t.Fatal("manual layout changed")
+		}
+		if match.MatchNumber == nil {
+			t.Fatal("manual day remains unnumbered")
+		}
+	}
+}

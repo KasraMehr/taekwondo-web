@@ -38,6 +38,7 @@ const numberingPath = (suffix: string) => `/tournaments/${t.value!.id}/numbering
 const numberableMatches = computed(() => {
   return matches.value.filter(match => (match.day ?? 1) === numberingDay.value)
 })
+const previewDayMatches = computed<Match[]>(() => (numberingPreview.value?.matches ?? []).filter((match: Match) => !match.isBye && (match.day ?? 1) === numberingDay.value))
 const neededHoguSizes = computed(() => [...new Set(playableWeights.value.map(aiHoguSize))].sort())
 const playableWeights = computed(() => [...new Set(numberableMatches.value.filter(m => !m.isBye).map(m => m.weightCategory))].sort((a, b) => weightSortValue(a) - weightSortValue(b)))
 const aiCourtPageCount = computed(() => Math.max(1, Math.ceil(playableWeights.value.length / aiCourtPageSize)))
@@ -159,15 +160,14 @@ const rebalanceMessage = ref('')
 const rebalanceError = ref('')
 
 const canRebalanceCurrentDraw = computed(() =>
-  matches.value.some(candidate => !candidate.isBye && !matches.value.some(match =>
-    (match.day ?? 1) === (candidate.day ?? 1) && !match.isBye && Boolean(match.winnerId || match.result || match.status === 'ongoing')
-  ))
+  numberableMatches.value.some(candidate => !candidate.isBye) &&
+  !numberableMatches.value.some(match => !match.isBye && Boolean(match.winnerId || match.result || match.status === 'ongoing'))
 )
 
 async function rebalanceCurrentDraw() {
   if (!t.value || !canRebalanceCurrentDraw.value || rebalanceBusy.value) return
   const accepted = window.confirm(
-    'چیدمان و شماره‌های روزهایی که هنوز شروع نشده‌اند بازسازی می‌شوند. نتایج روزهای شروع‌شده حفظ می‌شوند. ادامه می‌دهید؟'
+    `چیدمان و شماره‌های روز ${numberingDay.value} بازسازی می‌شوند. روزهای دیگر تغییری نمی‌کنند. ادامه می‌دهید؟`
   )
   if (!accepted) return
 
@@ -176,11 +176,11 @@ async function rebalanceCurrentDraw() {
   rebalanceMessage.value = ''
   rebalanceError.value = ''
   try {
-    const updated = await webApi().call<Tournament>(`/tournaments/${tournamentId}/rebalance`, 'POST', undefined, {revision: t.value.revision})
+    const updated = await webApi().call<Tournament>(`/tournaments/${tournamentId}/rebalance?day=${numberingDay.value}`, 'POST', undefined, {revision: t.value.revision})
     store.replaceFromServer(updated)
     numberingPreview.value = null
     selectedMatchId.value = null
-    rebalanceMessage.value = updated.matches.filter(m => !m.isBye).every(m => m.matchNumber)
+    rebalanceMessage.value = updated.matches.filter(m => !m.isBye && (m.day ?? 1) === numberingDay.value).every(m => m.matchNumber)
         ? 'توزیع زمین‌ها و شماره‌های جدید ذخیره شد.'
         : 'توزیع زمین‌ها ذخیره شد؛ شماره‌گذاری پس از تکمیل وزن‌کشی و قرعهٔ همهٔ وزن‌ها انجام می‌شود.'
   } catch (error: any) {
@@ -251,7 +251,7 @@ const courtLabel = (n: number) => COURT_LABELS[n - 1] ?? String(n)
 const numberingCourts = computed(() => Array.from({ length: t.value?.courts ?? 0 }, (_, index) => {
   const court = index + 1
   const courtMatches = (numberingPreview.value?.matches ?? [])
-      .filter((match: Match) => match.court === court && !match.isBye && numberableDays.value.includes(match.day ?? 1))
+      .filter((match: Match) => match.court === court && !match.isBye && (match.day ?? 1) === numberingDay.value)
       .sort((a: Match, b: Match) => (a.day ?? 1) - (b.day ?? 1) || a.order - b.order)
   return { court, matches: courtMatches }
 }))
@@ -408,7 +408,7 @@ const matchesByCourt = computed(() => {
   if (!t.value) return result
   for (const c of activeCourts.value) {
     result[c] = t.value.matches
-        .filter(m => m.court === c && !m.isBye)
+        .filter(m => m.court === c && !m.isBye && (m.day ?? 1) === numberingDay.value)
         .sort((a, b) => (a.day ?? 1) - (b.day ?? 1) || a.order - b.order)
   }
   return result
@@ -546,15 +546,15 @@ async function doTextSwap() {
           <span class="rounded-full border border-white/20 bg-white/10 px-3 py-1.5">{{numberableMatches.filter(m=>!m.isBye).length}} بازی</span>
           <span class="rounded-full border border-white/20 bg-white/10 px-3 py-1.5">{{t?.courts??0}} زمین</span>
         </div>
-        <p v-if="hasManualPositions" class="relative mt-4 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-bold text-amber-100">برای شروع، ابتدا چیدمان دستی را با «توزیع مجدد بازی‌ها» بازسازی کنید.</p>
-        <div v-else-if="numberableDays.length" class="relative mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-300/30 bg-emerald-400/10 px-4 py-2 text-xs font-bold text-emerald-100">
+        <p v-if="hasManualPositions" class="relative mt-4 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-bold text-amber-100">برای حفظ چیدمان دستی روز {{ numberingDay }}، از «پیش‌نمایش شماره‌گذاری» در تب زمان‌بندی استفاده کنید.</p>
+        <div v-if="numberableDays.length" class="relative mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-300/30 bg-emerald-400/10 px-4 py-2 text-xs font-bold text-emerald-100">
           <label for="numbering-day">روز شماره‌گذاری:</label>
           <select id="numbering-day" v-model.number="selectedNumberingDay" class="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm font-bold text-slate-900">
             <option v-for="day in numberableDays" :key="day" :value="day">روز {{ day }}</option>
           </select>
           <span>فقط بازی‌های روز {{ numberingDay }} شماره‌گذاری می‌شوند؛ بازی‌های روزهای دیگر تغییری نمی‌کنند.</span>
         </div>
-        <p v-else-if="!numberableDays.length" class="relative mt-4 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-bold text-amber-100">برای شماره‌گذاری، وزن‌کشی و قرعهٔ حداقل یک روز را کامل کنید.</p>
+        <p v-else class="relative mt-4 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-bold text-amber-100">برای شماره‌گذاری، وزن‌کشی و قرعهٔ حداقل یک روز را کامل کنید.</p>
       </div>
       <div v-if="aiWizardOpen" class="min-h-[38rem] bg-gradient-to-b from-sky-50/80 via-white to-slate-50 p-4 sm:p-7">
         <div class="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm sm:gap-2 sm:p-3">
@@ -606,10 +606,10 @@ async function doTextSwap() {
               <div>
                 <div class="text-xs font-black tracking-wider text-cyan-200">✦ پیش‌نمایش شماره‌گذاری</div>
                 <h3 class="mt-2 text-xl font-black sm:text-2xl">برنامهٔ بازی‌ها آماده است</h3>
-                <p class="mt-2 text-sm text-sky-100">{{numberingPreview.matches.filter((m: Match) => !m.isBye).length}} بازی در {{numberingCourts.length}} زمین؛ نام حریف‌ها را پیش از ثبت بررسی کنید.</p>
+                <p class="mt-2 text-sm text-sky-100">{{previewDayMatches.length}} بازی روز {{ numberingDay }} در {{numberingCourts.length}} زمین؛ نام حریف‌ها را پیش از ثبت بررسی کنید.</p>
               </div>
               <div class="rounded-2xl border border-white/20 bg-white/10 px-4 py-3 text-center backdrop-blur-sm">
-                <div class="text-2xl font-black">{{numberingPreview.matches.filter((m: Match) => !m.isBye).length}}</div>
+                <div class="text-2xl font-black">{{previewDayMatches.length}}</div>
                 <div class="text-xs text-sky-100">بازی آماده</div>
               </div>
             </div>
