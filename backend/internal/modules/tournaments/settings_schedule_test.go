@@ -335,3 +335,78 @@ func TestDelayedSecondDayWeighInDrawAndNumberingPreservesDayOne(t *testing.T) {
 		t.Fatal("tournament-wide numbers did not continue on day two")
 	}
 }
+
+func TestNumberSecondDayWhenFirstDayStartedWithoutNumbers(t *testing.T) {
+	ctx := context.Background()
+	s, r, id := newFixture(t)
+	settings := settingsFor(r.value)
+	settings.Schedule.Days = append(settings.Schedule.Days, EventDay{Day: 2, Date: "2026-10-02", Label: "روز دوم"})
+	settings.Schedule.DayAssignment = "alternating"
+	settings.Numbering.Scope = "tournament"
+	if _, err := s.UpdateSettings(ctx, id, settings); err != nil {
+		t.Fatal(err)
+	}
+	enter(t, s, id, "-54", 4)
+	enter(t, s, id, "-58", 4)
+	for _, category := range []string{"-54", "-58"} {
+		if _, err := s.DrawBracketForCategory(ctx, id, category, "ranking"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var firstMatch string
+	for _, match := range r.value.Matches {
+		if match.Day == 1 && !lifecycleIsBye(&match) && match.Athlete1ID != nil && match.Athlete2ID != nil {
+			firstMatch = match.ID
+			break
+		}
+	}
+	if firstMatch == "" {
+		t.Fatal("no day-one match")
+	}
+	if _, err := s.StartMatch(ctx, id, firstMatch); err != nil {
+		t.Fatal(err)
+	}
+	before := append([]Match(nil), r.value.Matches...)
+	if _, err := s.NumberMatches(ctx, id, false); err != nil {
+		t.Fatal("day two numbering should not depend on day one numbers:", err)
+	}
+	for i, match := range r.value.Matches {
+		if match.Day == 1 && !reflect.DeepEqual(match, before[i]) {
+			t.Fatal("changed unnumbered day-one match")
+		}
+		if match.Day == 2 && !lifecycleIsBye(&match) && match.MatchNumber == nil {
+			t.Fatal("day two remains unnumbered")
+		}
+	}
+}
+
+func TestNumberSecondDayWithoutTouchingUnplayedFirstDay(t *testing.T) {
+	ctx := context.Background()
+	s, r, id := newFixture(t)
+	settings := settingsFor(r.value)
+	settings.Schedule.Days = append(settings.Schedule.Days, EventDay{Day: 2, Date: "2026-10-02", Label: "روز دوم"})
+	settings.Schedule.DayAssignment = "alternating"
+	settings.Numbering.Scope = "tournament"
+	if _, err := s.UpdateSettings(ctx, id, settings); err != nil {
+		t.Fatal(err)
+	}
+	enter(t, s, id, "-54", 4)
+	enter(t, s, id, "-58", 4)
+	for _, category := range []string{"-54", "-58"} {
+		if _, err := s.DrawBracketForCategory(ctx, id, category, "ranking"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := append([]Match(nil), r.value.Matches...)
+	if _, err := s.NumberMatchesForDay(ctx, id, false, 2); err != nil {
+		t.Fatal(err)
+	}
+	for i, match := range r.value.Matches {
+		if match.Day == 1 && !reflect.DeepEqual(match, before[i]) {
+			t.Fatal("changed unplayed day-one match")
+		}
+		if match.Day == 2 && !lifecycleIsBye(&match) && match.MatchNumber == nil {
+			t.Fatal("day two remains unnumbered")
+		}
+	}
+}

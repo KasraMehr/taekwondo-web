@@ -29,9 +29,14 @@ const aiCourtsSuggested = ref(false)
 const aiSuggestedInventory = ref('')
 const aiOptions = ref({matchMinutes: 5, restMinutes: 10, startAt: 1, limitHogu: false, hoguPairs: {'1': 0, '2': 0, '3': 0, '4': 0} as Record<string, number>})
 const numberableDays = computed<number[]>(() => numberingReadiness.value?.numberableDays ?? [])
+const selectedNumberingDay = ref<number | null>(null)
+watch(numberableDays, days => {
+  if (!days.includes(selectedNumberingDay.value ?? -1)) selectedNumberingDay.value = days[0] ?? null
+})
+const numberingDay = computed(() => selectedNumberingDay.value ?? numberableDays.value[0] ?? null)
+const numberingPath = (suffix: string) => `/tournaments/${t.value!.id}/numbering${suffix}?day=${numberingDay.value}`
 const numberableMatches = computed(() => {
-  const days = new Set(numberableDays.value)
-  return matches.value.filter(match => days.has(match.day ?? 1))
+  return matches.value.filter(match => (match.day ?? 1) === numberingDay.value)
 })
 const neededHoguSizes = computed(() => [...new Set(playableWeights.value.map(aiHoguSize))].sort())
 const playableWeights = computed(() => [...new Set(numberableMatches.value.filter(m => !m.isBye).map(m => m.weightCategory))].sort((a, b) => weightSortValue(a) - weightSortValue(b)))
@@ -138,7 +143,7 @@ async function previewAiNumbering() {
     const readiness = await webApi().call<any>(`/tournaments/${t.value.id}/draw-readiness`)
     numberingReadiness.value = readiness
     if (!readiness.numberableDays?.length) throw new Error('هیچ روز آماده‌ای برای شماره‌گذاری وجود ندارد.')
-    numberingPreview.value = await webApi().call(`/tournaments/${t.value.id}/numbering/ai/preview`, 'POST', {courts: selectedAiCourts.value, options: aiOptions.value}, {revision: t.value.revision})
+    numberingPreview.value = await webApi().call(numberingPath('/ai/preview'), 'POST', {courts: selectedAiCourts.value, options: aiOptions.value}, {revision: t.value.revision})
     aiStage.value = 4
   } catch (error: any) {
     numberingError.value = error?.message || 'شماره‌گذاری هوشمند ناموفق بود'
@@ -211,7 +216,7 @@ async function previewNumbering() {
           : 'ابتدا وزن‌کشی و قرعهٔ همهٔ وزن‌ها را کامل کنید.'
       return
     }
-    numberingPreview.value = await webApi().call(`/tournaments/${t.value.id}/numbering/preview`, 'POST')
+    numberingPreview.value = await webApi().call(numberingPath('/preview'), 'POST')
   } catch (error: any) {
     numberingError.value = error?.message || 'پیش‌نمایش شماره‌گذاری ناموفق بود'
   } finally {
@@ -226,12 +231,12 @@ async function applyNumbering() {
   numberingMessage.value = ''
   try {
     const updated = numberingPreview.value?.priority
-      ? await webApi().call<Tournament>(`/tournaments/${t.value.id}/numbering/ai`, 'POST', {priority: numberingPreview.value.priority, courts: numberingPreview.value.selectedCourts, options: numberingPreview.value.selectedOptions}, {revision: numberingPreview.value.revision})
-      : await store.applyMatchNumbering(t.value.id, numberingPreview.value?.revision)
+      ? await webApi().call<Tournament>(numberingPath('/ai'), 'POST', {priority: numberingPreview.value.priority, courts: numberingPreview.value.selectedCourts, options: numberingPreview.value.selectedOptions}, {revision: numberingPreview.value.revision})
+      : await store.applyMatchNumbering(t.value.id, numberingPreview.value?.revision, [numberingDay.value!])
     if (numberingPreview.value?.priority) store.replaceFromServer(updated)
     numberingPreview.value = null
     aiWizardOpen.value = false
-    numberingMessage.value = `شماره‌گذاری ${updated.matches.filter(m => !m.isBye).length} بازی ذخیره شد.`
+    numberingMessage.value = `شماره‌گذاری ${updated.matches.filter(m => !m.isBye && (m.day ?? 1) === numberingDay.value).length} بازی روز ${numberingDay.value} ذخیره شد.`
   } catch (error: any) {
     numberingError.value = error?.message || 'ثبت شماره‌های بازی ناموفق بود'
   } finally {
@@ -542,7 +547,13 @@ async function doTextSwap() {
           <span class="rounded-full border border-white/20 bg-white/10 px-3 py-1.5">{{t?.courts??0}} زمین</span>
         </div>
         <p v-if="hasManualPositions" class="relative mt-4 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-bold text-amber-100">برای شروع، ابتدا چیدمان دستی را با «توزیع مجدد بازی‌ها» بازسازی کنید.</p>
-        <p v-else-if="numberableDays.length" class="relative mt-4 rounded-xl border border-emerald-300/30 bg-emerald-400/10 px-4 py-2 text-xs font-bold text-emerald-100">اوزان روز {{numberableDays.join('، ')}} آماده‌اند. دستیار هوشمند فقط همین روز را برنامه‌ریزی می‌کند و اوزان روز بعد دست‌نخورده می‌مانند.</p>
+        <div v-else-if="numberableDays.length" class="relative mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-300/30 bg-emerald-400/10 px-4 py-2 text-xs font-bold text-emerald-100">
+          <label for="numbering-day">روز شماره‌گذاری:</label>
+          <select id="numbering-day" v-model.number="selectedNumberingDay" class="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm font-bold text-slate-900">
+            <option v-for="day in numberableDays" :key="day" :value="day">روز {{ day }}</option>
+          </select>
+          <span>فقط بازی‌های روز {{ numberingDay }} شماره‌گذاری می‌شوند؛ بازی‌های روزهای دیگر تغییری نمی‌کنند.</span>
+        </div>
         <p v-else-if="!numberableDays.length" class="relative mt-4 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-bold text-amber-100">برای شماره‌گذاری، وزن‌کشی و قرعهٔ حداقل یک روز را کامل کنید.</p>
       </div>
       <div v-if="aiWizardOpen" class="min-h-[38rem] bg-gradient-to-b from-sky-50/80 via-white to-slate-50 p-4 sm:p-7">
