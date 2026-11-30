@@ -8,6 +8,7 @@ import { generateBracket, recordResult } from '../src/utils/bracket'
 import { checkWeight, emptyWeighIn, recordAttempt, migrateAthleteWeighIn, sign } from '../src/utils/weighIn'
 import { emptyRound, resolveMatch } from '../src/utils/scoring'
 import { useTournamentStore } from '../src/stores/tournament'
+import { useLeagueStore } from '../src/stores/league'
 import type { Athlete } from '../src/types'
 import { tournamentSeedsForGroup } from '../src/utils/leagueRoster'
 
@@ -110,6 +111,26 @@ test('a full browser cache does not hide a server-confirmed category draw', () =
     assert.equal(store.tournaments[0].matches.length, 1)
     assert.equal(store.tournaments[0].matches[0].side, 'final')
     assert.equal(localStorage.getItem('tkd_tournaments'), before)
+  } finally { storage.setItem = savedSetItem }
+})
+
+test('a full browser cache does not hide server-loaded leagues', () => {
+  storeFixture()
+  const leagueStore = useLeagueStore()
+  localStorage.setItem('tkd_session', JSON.stringify({ token: 'test', orgId: 'org', userId: 'user' }))
+  const storage = globalThis.localStorage
+  const savedSetItem = storage.setItem
+  storage.setItem = (key: string, value: string) => {
+    if (key === 'tkd_leagues') throw new DOMException('Storage quota exceeded', 'QuotaExceededError')
+    savedSetItem(key, value)
+  }
+  try {
+    leagueStore.replaceFromBackend([{ league: {
+      id: 'league-1', name: 'Test league', gender: 'male', ageCategory: 'بزرگسالان',
+      teams: [], athletes: [], groups: [], stages: [], settings: {},
+    }, standings: { players: [], teams: [] } }])
+    assert.equal(leagueStore.leagues[0].name, 'Test league')
+    assert.equal(localStorage.getItem('tkd_leagues'), null)
   } finally { storage.setItem = savedSetItem }
 })
 
