@@ -133,8 +133,17 @@ export const useLeagueStore = defineStore("league", () => {
         save()
     }
 
-    const save = () =>
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(leagues.value))
+    const save = () => {
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(leagues.value))
+        } catch (error) {
+            // Web leagues are loaded from the server. A full browser cache must
+            // not make a successful server update look like a failed operation.
+            const hasWebSession = Boolean(localStorage.getItem('tkd_session'))
+            if (hasWebSession && error instanceof DOMException && error.name === 'QuotaExceededError') return
+            throw error
+        }
+    }
 
     const touch = (league: League) => { league.updatedAt = new Date().toISOString() }
 
