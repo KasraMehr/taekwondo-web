@@ -906,18 +906,19 @@ func (s *Service) Publish(ctx context.Context, leagueID, tournamentID string) (*
 		return nil, err
 	}
 	teams := map[string]*string{}
-	rows, err := s.db.Query(ctx, `SELECT la.id::text,la.team_id::text FROM league_athletes la WHERE la.league_id=$1`, leagueID)
+	rows, err := s.db.Query(ctx, `SELECT la.id::text,la.profile_id::text,la.team_id::text FROM league_athletes la WHERE la.league_id=$1`, leagueID)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var id string
+		var id, profileID string
 		var team *string
-		if err = rows.Scan(&id, &team); err != nil {
+		if err = rows.Scan(&id, &profileID, &team); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		teams[id] = team
+		teams[profileID] = team
 	}
 	rows.Close()
 	events, err := ScoreTournament(t, settings.Scoring, teams)
@@ -1001,16 +1002,21 @@ func (s *Service) Standings(ctx context.Context, leagueID string, stageID *strin
 	Rank(out.Players)
 	// Keep each tournament's best medal per team and weight, including its points.
 	// Individual ledgers and non-medal points remain unchanged.
-	rows, err = s.db.Query(ctx, `WITH ranked_events AS (
+	rows, err = s.db.Query(ctx, `WITH resolved_events AS (
+		SELECT e.*,COALESCE(e.team_id,la.team_id) AS resolved_team_id
+		FROM league_point_events e
+		LEFT JOIN league_athletes la ON la.league_id=e.league_id AND la.profile_id=e.profile_id
+		WHERE e.league_id=$1 AND ($2::uuid IS NULL OR e.stage_id=$2)
+	), ranked_events AS (
 		SELECT *, row_number() OVER (
-			PARTITION BY tournament_id,team_id,weight_category,(event_type IN ('gold','silver','bronze'))
+			PARTITION BY tournament_id,resolved_team_id,weight_category,(event_type IN ('gold','silver','bronze'))
 			ORDER BY CASE event_type WHEN 'gold' THEN 1 WHEN 'silver' THEN 2 WHEN 'bronze' THEN 3 ELSE 4 END,tournament_id,event_key
 		) AS medal_rank
-		FROM league_point_events
-		WHERE league_id=$1 AND team_id IS NOT NULL AND ($2::uuid IS NULL OR stage_id=$2)
-	) SELECT team_id::text,max(club_name),sum(points),sum(gold),sum(silver),sum(bronze),sum(CASE WHEN event_type='weigh_in' THEN points ELSE 0 END),sum(CASE WHEN event_type='match_stats' THEN points ELSE 0 END),sum(round_diff),sum(wins_2_0),sum(wins_2_1),sum(losses_0_2),sum(losses_1_2),sum(wins),sum(losses)
-	FROM ranked_events WHERE event_type NOT IN ('gold','silver','bronze') OR medal_rank=1
-	GROUP BY team_id`, leagueID, stageID)
+		FROM resolved_events WHERE resolved_team_id IS NOT NULL
+	) SELECT ranked_events.resolved_team_id::text,max(c.name),sum(points),sum(gold),sum(silver),sum(bronze),sum(CASE WHEN event_type='weigh_in' THEN points ELSE 0 END),sum(CASE WHEN event_type='match_stats' THEN points ELSE 0 END),sum(round_diff),sum(wins_2_0),sum(wins_2_1),sum(losses_0_2),sum(losses_1_2),sum(wins),sum(losses)
+	FROM ranked_events JOIN league_teams lt ON lt.id=ranked_events.resolved_team_id JOIN clubs c ON c.id=lt.club_id
+	WHERE event_type NOT IN ('gold','silver','bronze') OR medal_rank=1
+	GROUP BY ranked_events.resolved_team_id`, leagueID, stageID)
 	if err != nil {
 		return nil, err
 	}

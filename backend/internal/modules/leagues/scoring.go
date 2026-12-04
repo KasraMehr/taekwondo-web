@@ -20,7 +20,11 @@ func ScoreTournament(t *tournaments.Tournament, cfg ScoringConfig, teams map[str
 		if a.ProfileID != nil {
 			profile = *a.ProfileID
 		}
-		events = append(events, PointEvent{EntryID: a.ID, ProfileID: profile, AthleteName: a.Name, ClubName: a.Club, WeightCategory: a.WeightCategory, TeamID: teams[a.ID], EventType: kind, EventKey: key})
+		teamID := teams[a.ID]
+		if teamID == nil && profile != "" {
+			teamID = teams[profile]
+		}
+		events = append(events, PointEvent{EntryID: a.ID, ProfileID: profile, AthleteName: a.Name, ClubName: a.Club, WeightCategory: a.WeightCategory, TeamID: teamID, EventType: kind, EventKey: key})
 		return &events[len(events)-1]
 	}
 	if cfg.CountWeighIn {

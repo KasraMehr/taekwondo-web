@@ -69,6 +69,31 @@ func TestScoreTournamentUsesBracketGraphAndProducesStableKeys(t *testing.T) {
 	}
 }
 
+func TestScoreTournamentUsesProfileTeamForLegacyEntry(t *testing.T) {
+	status := tournaments.MatchStatusCompleted
+	blue := tournaments.CornerBlue
+	teamID := "team-one"
+	events, err := ScoreTournament(&tournaments.Tournament{
+		Athletes: []tournaments.TournamentAthlete{
+			{ID: "entry-one", ProfileID: ptr("profile-one"), Name: "Winner", WeightCategory: "-54"},
+			{ID: "entry-two", Name: "Runner-up", WeightCategory: "-54"},
+		},
+		Matches: []tournaments.Match{{ID: "final", WeightCategory: "-54", Athlete1ID: ptr("entry-one"), Athlete2ID: ptr("entry-two"), WinnerID: ptr("entry-one"), Status: &status, Result: &tournaments.MatchResult{WinnerCorner: &blue}}},
+	}, DefaultScoring(), map[string]*string{"profile-one": &teamID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.EventType == "gold" {
+			if event.TeamID == nil || *event.TeamID != teamID {
+				t.Fatalf("gold not attributed to team: %+v", event)
+			}
+			return
+		}
+	}
+	t.Fatal("gold medal missing")
+}
+
 func TestScoreTournamentPublishesCompletedMatchesBeforeCategoryFinishes(t *testing.T) {
 	pending, completed := tournaments.MatchStatusPending, tournaments.MatchStatusCompleted
 	blue := tournaments.CornerBlue

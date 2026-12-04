@@ -273,6 +273,28 @@ func TestPostgresLeagueFourAthletesThroughFinal(t *testing.T) {
 			}
 		})
 	}
+	t.Run("legacy gold without team id remains in team standings", func(t *testing.T) {
+		ctx := context.Background()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if _, err := tx.Exec(ctx, `UPDATE league_point_events SET team_id=NULL WHERE tournament_id=$1 AND event_type='gold'`, event.ID); err != nil {
+			t.Fatal(err)
+		}
+		standings, err := leagues.NewService(tx, org, "").Standings(ctx, league.ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		goldTeams := 0
+		for _, team := range standings.Teams {
+			goldTeams += team.Gold
+		}
+		if goldTeams != 1 {
+			t.Fatalf("legacy gold lost from team standings: %+v", standings.Teams)
+		}
+	})
 	list := decode[struct {
 		Items []struct {
 			ID string `json:"id"`

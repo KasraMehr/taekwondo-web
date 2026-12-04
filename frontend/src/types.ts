@@ -287,6 +287,7 @@ export interface League {
 
 export interface TeamRankingEntry {
     rank: number
+    teamId?: string
     club: string
     totalPoints: number
     gold: number
@@ -582,6 +583,7 @@ export interface LeagueBundle {
 // ─── باشگاه ثبت‌شده در لیگ ───
 export interface LeagueClub {
     id: string
+    teamId?: string
     /** نام باشگاه؛ کلید اتصال با Athlete.club و کلید رکوردهای امتیاز */
     name: string
     color?: string

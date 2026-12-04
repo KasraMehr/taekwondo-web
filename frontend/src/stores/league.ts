@@ -98,7 +98,7 @@ export const useLeagueStore = defineStore("league", () => {
                     groupId: row.groupId, groupName: row.groupName,
                 })),
                 teams: (standings?.teams ?? []).map((row: any) => ({
-                    rank: row.rank, club: row.name, totalPoints: row.totalPoints,
+                    rank: row.rank, teamId: row.id, club: row.name, totalPoints: row.totalPoints,
                     gold: row.gold, silver: row.silver, bronze: row.bronze,
                     weighInPoints: row.weighInPoints, winPoints: row.winPoints,
                     roundDiff: row.roundDiff, wins2_0: row.wins2_0, wins2_1: row.wins2_1,

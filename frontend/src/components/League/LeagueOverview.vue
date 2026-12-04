@@ -9,7 +9,7 @@ const store=useLeagueStore(); const league=computed(()=>store.currentLeague); co
 const teams=computed(()=>{
   if(!league.value)return[]
   const scored=store.getTeamRankings(league.value.id).filter(row=>row.club)
-  const rows=league.value.clubs.filter(c=>c.active!==false).map(club=>scored.find(row=>row.club===club.name)??{rank:0,club:club.name,totalPoints:0,gold:0,silver:0,bronze:0,weighInPoints:0,winPoints:0,roundDiff:0,wins2_0:0,wins2_1:0,losses0_2:0,losses1_2:0,totalWins:0,totalLosses:0,athleteCount:league.value!.athletes.filter(a=>a.isActive&&a.clubId===club.id).length,groupId:club.groupId,groupName:league.value!.season.groups.find(g=>g.id===club.groupId)?.name})
+  const rows=league.value.clubs.filter(club=>club.active!==false||scored.some(row=>row.teamId===club.teamId)).map(club=>scored.find(row=>row.teamId ? row.teamId===club.teamId : row.club===club.name)??{rank:0,club:club.name,totalPoints:0,gold:0,silver:0,bronze:0,weighInPoints:0,winPoints:0,roundDiff:0,wins2_0:0,wins2_1:0,losses0_2:0,losses1_2:0,totalWins:0,totalLosses:0,athleteCount:league.value!.athletes.filter(a=>a.isActive&&a.clubId===club.id).length,groupId:club.groupId,groupName:league.value!.season.groups.find(g=>g.id===club.groupId)?.name})
   return rows.sort((a,b)=>b.totalPoints-a.totalPoints||b.gold-a.gold||b.silver-a.silver||a.club.localeCompare(b.club,'fa')).map((row,i)=>({...row,rank:i+1}))
 })
 const players=computed(()=>{
