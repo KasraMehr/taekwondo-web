@@ -212,6 +212,10 @@ async function syncAthletes(week: StageWeek) {
   const league = currentLeague.value;
   const tournament = tournamentOf(week.id, activeGroupId.value);
   if (!league || !tournament || syncingTournamentId.value) return;
+  if (week.locked || activeStage.value?.completed) {
+    syncMessages.value[week.id] = "این هفته یا مرحله بسته شده است؛ فهرست مسابقهٔ برگزارشده تغییر نمی‌کند.";
+    return;
+  }
   syncingTournamentId.value = tournament.id;
   syncMessages.value[week.id] = "";
   try {
@@ -219,7 +223,7 @@ async function syncAthletes(week: StageWeek) {
     await tournamentStore.refreshFromServer(tournament.id);
     syncMessages.value[week.id] = result.added > 0
       ? `${result.added} ورزشکار به فهرست این هفته اضافه شد. قرعه و نتایج قبلی تغییری نکرد.`
-      : "فهرست این هفته به‌روز است؛ ورزشکار جاافتاده‌ای پیدا نشد.";
+      : "بازیکن جدیدی برای وزن‌های باز پیدا نشد؛ فهرست وزن‌های تمام‌شده تغییر نمی‌کند.";
   } catch (e: any) {
     syncMessages.value[week.id] = e?.message || "همگام‌سازی ورزشکاران ناموفق بود.";
   } finally {

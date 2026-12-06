@@ -96,6 +96,14 @@ func TestPostgresLateLeagueAthleteJoinsDrawnWeek(t *testing.T) {
 	if after.Revision != finished.Revision || len(after.Athletes) != len(finished.Athletes) {
 		t.Fatal("finished week was modified by new registration")
 	}
+	syncResult := decode[map[string]int](t, requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/tournaments/"+event.ID+"/sync-missing-athletes", token, nil, 200))
+	if syncResult["added"] != 0 {
+		t.Fatal("manual sync imported a new athlete into a finished weight")
+	}
+	afterSync := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, path, token, nil, 200))
+	if afterSync.Revision != finished.Revision || len(afterSync.Athletes) != len(finished.Athletes) {
+		t.Fatal("manual sync changed a finished week's roster")
+	}
 	next = decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, base+"/tournaments/"+next.ID, token, nil, 200))
 	found = false
 	for _, a := range next.Athletes {
@@ -108,6 +116,60 @@ func TestPostgresLateLeagueAthleteJoinsDrawnWeek(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("new league member missing from week two")
+	}
+}
+
+func TestPostgresManualSyncAddsDayTwoAfterDayOneResult(t *testing.T) {
+	pool := testutil.Database(t)
+	router := NewRouter(pool)
+	token, org := setupAccount(t, router, pool, "day-two-league-sync@example.test")
+	base := "/api/v1/organizations/" + org
+	club := decode[map[string]any](t, requestJSON(t, router, http.MethodPost, base+"/clubs", token, map[string]any{"name": "Two-day Club"}, 200))
+	league := decode[leagues.League](t, requestJSON(t, router, http.MethodPost, base+"/leagues", token, map[string]any{"name": "Two-day week", "gender": "male", "ageCategory": "بزرگسالان", "seasonName": "2026", "stageCount": 1, "weeksPerStage": 1, "groupNames": []string{"A"}}, 200))
+	league = decode[leagues.League](t, requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/teams", token, map[string]any{"clubId": club["id"], "groupId": league.Groups[0].ID}, 200))
+	for _, name := range []string{"First", "Second"} {
+		requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/athletes", token, map[string]any{"name": name, "gender": "male", "teamId": league.Teams[0].ID, "groupId": league.Groups[0].ID, "weightCategory": "-54"}, 200)
+	}
+	event := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/tournaments", token, map[string]any{"name": "Week 1", "date": "2026-10-01", "courts": 2, "stageId": league.Stages[0].ID, "weekId": league.Stages[0].Weeks[0].ID, "groupId": league.Groups[0].ID}, 200))
+	path := base + "/tournaments/" + event.ID
+	settings := *event.Settings
+	settings.Schedule.Days = append(settings.Schedule.Days, tournaments.EventDay{Day: 2, Date: "2026-10-02", Label: "Day 2"})
+	for _, category := range tournaments.WeightOptions(event.AgeCategory, event.Gender) {
+		settings.Schedule.CategoryDays[category] = 1
+	}
+	settings.Schedule.CategoryDays["-58"] = 2
+	requestJSON(t, router, http.MethodPut, path+"/settings", token, settings, 200)
+	for _, athlete := range event.Athletes {
+		requestJSON(t, router, http.MethodPost, path+"/athletes/"+athlete.ID+"/weigh-in", token, map[string]any{"weightKg": 53.2}, 200)
+	}
+	event = decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodPost, path+"/draw", token, map[string]any{"type": "ranked", "weightCategory": "-54"}, 200))
+	if len(event.Matches) != 1 || event.Matches[0].Day != 1 {
+		t.Fatalf("expected one day-one final: %#v", event.Matches)
+	}
+	m := event.Matches[0]
+	requestJSON(t, router, http.MethodPost, path+"/matches/"+m.ID+"/start", token, nil, 200)
+	requestJSON(t, router, http.MethodPost, path+"/matches/"+m.ID+"/result", token, map[string]any{"winType": "WDR", "blueId": *m.Athlete1ID, "redId": *m.Athlete2ID, "winnerId": *m.Athlete1ID, "rounds": []any{}}, 200)
+	late := decode[leagues.Athlete](t, requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/athletes", token, map[string]any{"name": "Day-two athlete", "gender": "male", "teamId": league.Teams[0].ID, "groupId": league.Groups[0].ID, "weightCategory": "-58"}, 200))
+	// Simulate an existing league member missing from the week snapshot.
+	if _, err := pool.Exec(t.Context(), `DELETE FROM tournament_entries WHERE tournament_id=$1 AND athlete_id=$2`, event.ID, late.ID); err != nil {
+		t.Fatal(err)
+	}
+	result := decode[map[string]int](t, requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/tournaments/"+event.ID+"/sync-missing-athletes", token, nil, 200))
+	if result["added"] != 1 {
+		t.Fatalf("day-two athlete was not restored: %#v", result)
+	}
+	after := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, path, token, nil, 200))
+	if len(after.Matches) != 1 || after.Matches[0].ID != m.ID || after.Matches[0].Status == nil || *after.Matches[0].Status != tournaments.MatchStatusCompleted {
+		t.Fatal("day-one result changed while importing a day-two athlete")
+	}
+	found := false
+	for _, athlete := range after.Athletes {
+		if athlete.ID == late.ID && athlete.WeightCategory == "-58" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("day-two athlete is absent after manual sync")
 	}
 }
 
