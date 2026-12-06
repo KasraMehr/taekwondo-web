@@ -2,6 +2,7 @@ package platform
 
 import (
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +23,7 @@ func (a *API) publicCompetitions(r *Request) (any, error) {
 			return nil, bad("invalid offset")
 		}
 	}
-	rows, err := r.Tx.Query(r.Context(), `SELECT t.id::text,t.name,((now() AT TIME ZONE 'Asia/Tehran')::date)::text,t.gender,t.age_category,t.courts,COALESCE(l.name,''),o.name FROM tournaments t JOIN organizations o ON o.id=t.organization_id LEFT JOIN leagues l ON l.id=t.league_id WHERE (t.event_date=(now() AT TIME ZONE 'Asia/Tehran')::date OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(t.settings->'schedule'->'days','[]'::jsonb)) d WHERE d->>'date'=((now() AT TIME ZONE 'Asia/Tehran')::date)::text)) AND ($1='' OR t.name ILIKE '%' || $1 || '%' OR l.name ILIKE '%' || $1 || '%') ORDER BY t.updated_at DESC,t.id LIMIT 51 OFFSET $2`, strings.TrimSpace(r.C.Query("q")), offset)
+	rows, err := r.Tx.Query(r.Context(), `SELECT t.id::text,t.name,CASE WHEN t.event_date=(now() AT TIME ZONE 'Asia/Tehran')::date OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(t.settings->'schedule'->'days','[]'::jsonb)) d WHERE d->>'date'=((now() AT TIME ZONE 'Asia/Tehran')::date)::text) THEN ((now() AT TIME ZONE 'Asia/Tehran')::date)::text ELSE t.event_date::text END,t.gender,t.age_category,t.courts,COALESCE(l.name,''),o.name FROM tournaments t JOIN organizations o ON o.id=t.organization_id LEFT JOIN leagues l ON l.id=t.league_id WHERE (t.event_date=(now() AT TIME ZONE 'Asia/Tehran')::date OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(t.settings->'schedule'->'days','[]'::jsonb)) d WHERE d->>'date'=((now() AT TIME ZONE 'Asia/Tehran')::date)::text) OR (t.event_date<(now() AT TIME ZONE 'Asia/Tehran')::date AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(t.settings->'schedule'->'days','[]'::jsonb)) d WHERE d->>'date'>=((now() AT TIME ZONE 'Asia/Tehran')::date)::text))) AND ($1='' OR t.name ILIKE '%' || $1 || '%' OR l.name ILIKE '%' || $1 || '%') ORDER BY CASE WHEN t.event_date=(now() AT TIME ZONE 'Asia/Tehran')::date OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(t.settings->'schedule'->'days','[]'::jsonb)) d WHERE d->>'date'=((now() AT TIME ZONE 'Asia/Tehran')::date)::text) THEN 0 ELSE 1 END,t.event_date DESC,t.id LIMIT 51 OFFSET $2`, strings.TrimSpace(r.C.Query("q")), offset)
 	if err != nil {
 		return nil, err
 	}
@@ -89,12 +90,30 @@ func (a *API) publicCompetition(r *Request) (any, error) {
 		activeDay = 1
 	}
 	if activeDay == 0 {
-		return nil, notFound()
+		if t.Date.Format("2006-01-02") >= today {
+			return nil, notFound()
+		}
+		if t.Settings != nil {
+			for _, day := range t.Settings.Schedule.Days {
+				if day.Date >= today {
+					return nil, notFound()
+				}
+			}
+		}
 	}
 	responseDate := t.Date.Format("2006-01-02")
 	if activeDay > 0 {
 		responseDate = today
 	}
+	eventDates := []string{t.Date.Format("2006-01-02")}
+	if t.Settings != nil {
+		for _, day := range t.Settings.Schedule.Days {
+			if day.Date != "" && day.Date != eventDates[0] {
+				eventDates = append(eventDates, day.Date)
+			}
+		}
+	}
+	sort.Strings(eventDates)
 	activeCategories := map[string]bool{}
 	if t.Settings != nil {
 		for category, day := range t.Settings.Schedule.CategoryDays {
@@ -190,5 +209,5 @@ func (a *API) publicCompetition(r *Request) (any, error) {
 		leagues.Rank(standings.Teams)
 	}
 	r.C.Header("Cache-Control", "public, max-age=0, s-maxage=2")
-	return gin.H{"id": t.ID, "name": t.Name, "date": responseDate, "activeDay": activeDay, "gender": t.Gender, "ageCategory": t.AgeCategory, "courts": t.Courts, "revision": t.Revision, "athletes": athletes, "matches": matches, "standings": publicStandings(standings), "rankingScope": scope, "leagueName": leagueName, "scoring": cfg}, nil
+	return gin.H{"id": t.ID, "name": t.Name, "date": responseDate, "eventDates": eventDates, "activeDay": activeDay, "gender": t.Gender, "ageCategory": t.AgeCategory, "courts": t.Courts, "revision": t.Revision, "athletes": athletes, "matches": matches, "standings": publicStandings(standings), "rankingScope": scope, "leagueName": leagueName, "scoring": cfg}, nil
 }

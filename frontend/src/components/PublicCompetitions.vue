@@ -14,7 +14,7 @@ type Athlete={id:string;name:string;club:string;weightCategory:string}
 type Match={id:string;athlete1Id:string|null;athlete2Id:string|null;winnerId:string|null;court:number;order:number;matchNumber:number|null;status:string;round:number;side:string;weightCategory:string;nextMatchId:string|null;isBye:boolean;result:null|{blueId?:string;redId?:string;winType:string;rounds:{winner?:string}[]}}
 type Standing={rank:number;name:string;clubName?:string;coachName?:string;weightCategory?:string;groupName?:string;totalPoints:number;gold:number;silver:number;bronze:number;wins:number;losses:number}
 type Competition={id:string;name:string;date:string;gender:string;ageCategory:string;leagueName:string;organizer?:string;courts:number}
-type Detail=Competition&{athletes:Athlete[];matches:Match[];standings:{players:Standing[];teams:Standing[]};rankingScope:string;scoring:{gold:number;silver:number;bronze:number;winPoint:number;weighInPoint:number;countWin:boolean;countWeighIn:boolean}}
+type Detail=Competition&{eventDates?:string[];athletes:Athlete[];matches:Match[];standings:{players:Standing[];teams:Standing[]};rankingScope:string;scoring:{gold:number;silver:number;bronze:number;winPoint:number;weighInPoint:number;countWin:boolean;countWeighIn:boolean}}
 const id=location.pathname.split('/').filter(Boolean)[1]||''
 const tabs=[{id:'results',label:'بازی‌ها'},{id:'bracket',label:'جدول مسابقه'},{id:'players',label:'رتبه بازیکنان'},{id:'teams',label:'رتبه تیم‌ها'}]
 const initial=new URLSearchParams(location.search).get('tab')||'results'
@@ -33,8 +33,10 @@ const submittedQuery=ref('')
 let dateTimer:ReturnType<typeof setInterval>|undefined
 const period=(date:string)=>competitionPeriod(date,today.value)
 const todayItems=computed(()=>items.value.filter(item=>period(item.date)==='today'))
+const pastItems=computed(()=>items.value.filter(item=>period(item.date)==='past'))
 const listSections=computed(()=>[
   {key:'today',title:'مسابقات امروز',hint:'جدول و نتایج مسابقه‌های امروز را از اینجا دنبال کنید.',items:todayItems.value},
+  {key:'past',title:'آرشیو مسابقات',hint:'جدول، نتیجه و رتبه‌بندی مسابقات برگزارشده را مرور کنید.',items:pastItems.value},
 ].filter(section=>section.items.length))
 const periodLabel=(date:string)=>({today:'امروز',upcoming:'پیش رو',past:'روزهای گذشته'}[period(date)])
 const competitionLink=(value:string,section='results')=>`/competitions/${encodeURIComponent(value)}?tab=${section}`
@@ -71,8 +73,16 @@ const completed=computed(()=>detail.value?.matches.filter(m=>!m.isBye&&m.status=
 const totalGames=computed(()=>detail.value?.matches.filter(m=>!m.isBye).length??0)
 const ongoing=computed(()=>detail.value?.matches.filter(m=>!m.isBye&&m.status==='ongoing').length??0)
 const number=(m:Match)=>m.matchNumber&&m.matchNumber>0?m.matchNumber:Math.max(1,m.order)
+const gameLabel=(m:Match)=>m.court>0?`${String.fromCharCode(64+m.court)}${number(m)}`:number(m).toLocaleString('fa-IR')
 function participant(m:Match,slot:1|2){const athlete=names.value.get((slot===1?m.athlete1Id:m.athlete2Id)||'');if(athlete)return athlete.name;return m.isBye?'استراحت':'در انتظار صعود'}
 const dateLabel=(value:string)=>new Date(value.slice(0,10)+'T12:00:00+03:30').toLocaleDateString('fa-IR',{timeZone:'Asia/Tehran',day:'numeric',month:'long',year:'numeric'})
+const detailDateLabel=computed(()=>{
+  if(!detail.value)return ''
+  const dates=detail.value.eventDates?.filter(Boolean)??[]
+  return period(detail.value.date)==='past'&&dates.length>1
+    ? `${dateLabel(dates[0])} تا ${dateLabel(dates[dates.length-1])}`
+    : dateLabel(detail.value.date)
+})
 </script>
 
 <template>
@@ -80,14 +90,14 @@ const dateLabel=(value:string)=>new Date(value.slice(0,10)+'T12:00:00+03:30').to
     <header class="site-header">
       <div class="page-width header-inner">
         <a href="/competitions" class="brand"><span class="brand-mark" aria-hidden="true">TKD</span><span>مسابقات تکواندو<small>همراه شما، کنار زمین</small></span></a>
-        <a v-if="id" href="/competitions" class="back-link">مسابقات امروز ←</a>
-        <span v-else class="header-note">جدول‌ها · نتایج · رتبه‌بندی</span>
+        <a v-if="id" href="/competitions" class="back-link">همهٔ مسابقات</a>
+        <a v-else href="/" class="back-link">معرفی سامانه</a>
       </div>
     </header>
     <main class="page-width main-content">
       <template v-if="!id">
         <section class="discovery-hero"><div><span class="eyebrow">از اولین مبارزه تا سکوی قهرمانی</span><h1>نبض مسابقات،<br><em>همین‌جا.</em></h1><p>بازی بازیکن خود را پیدا کنید، نتیجه‌ها را زنده ببینید و مسیر رسیدن به فینال را دنبال کنید.</p></div><div class="discovery-mark" aria-hidden="true"><PublicIcon name="bracket"/><span>TAEKWONDO</span><b>LIVE CENTER</b></div></section>
-        <form class="search-panel search-row" role="search" @submit.prevent="load()"><label class="sr-only" for="competition-search">جستجوی مسابقات امروز</label><PublicIcon name="search"/><input id="competition-search" v-model="query" type="search" placeholder="نام مسابقه یا لیگ را جستجو کنید…"><button class="primary-button" :disabled="loading">جستجو</button></form>
+        <form class="search-panel search-row" role="search" @submit.prevent="load()"><label class="sr-only" for="competition-search">جستجوی مسابقات و آرشیو</label><PublicIcon name="search"/><input id="competition-search" v-model="query" type="search" placeholder="نام مسابقه یا لیگ را در امروز و آرشیو جستجو کنید…"><button class="primary-button" :disabled="loading">جستجو</button></form>
         <section v-for="section in listSections" :id="section.key==='today'?'today-competitions':undefined" :key="section.key" class="competition-section">
           <div class="section-heading"><div><h2><span v-if="section.key==='today'" class="today-dot" aria-hidden="true"></span>{{section.title}}</h2><p>{{section.hint}}</p></div><span class="count-badge">{{section.items.length.toLocaleString('fa-IR')}} مسابقه</span></div>
           <div class="competition-grid"><article v-for="item in section.items" :key="item.id" class="competition-card" :class="{'today-card':section.key==='today'}">
@@ -100,23 +110,23 @@ const dateLabel=(value:string)=>new Date(value.slice(0,10)+'T12:00:00+03:30').to
             <div class="card-shortcuts"><a :href="competitionLink(item.id,'players')"><PublicIcon name="players"/>رتبهٔ بازیکن‌ها</a><a :href="competitionLink(item.id,'teams')"><PublicIcon name="teams"/>رتبهٔ تیم‌ها</a></div>
           </article></div>
         </section>
-        <div v-if="!loading&&!error&&!todayItems.length" class="empty-state"><strong>امروز مسابقه‌ای ثبت نشده است</strong><p>مسابقات روز پس از ثبت برگزارکننده اینجا نمایش داده می‌شوند.</p><button v-if="query" class="secondary-button" @click="query='';load()">نمایش همه مسابقات</button></div>
+        <div v-if="!loading&&!error&&!items.length" class="empty-state"><strong>مسابقه‌ای پیدا نشد</strong><p>نام مسابقه یا لیگ دیگری را جستجو کنید.</p><button v-if="query" class="secondary-button" @click="query='';load()">نمایش همه مسابقات</button></div>
         <div v-if="hasMore" class="load-more"><button :disabled="loading" class="secondary-button" @click="load(true)">نمایش مسابقات بیشتر ↓</button></div>
       </template>
       <template v-else-if="detail">
         <section class="event-heading compact-event" :class="{'event-today':period(detail.date)==='today'}">
           <div class="card-top"><span class="eyebrow">{{detail.leagueName||'تورنومنت تکواندو'}}</span><span class="date-badge" :class="{'today-badge':period(detail.date)==='today'}">{{periodLabel(detail.date)}}</span></div>
-          <h1>{{detail.name}}</h1><p>{{dateLabel(detail.date)}} · {{detail.ageCategory}} · {{detail.gender==='male'?'پسران / آقایان':'دختران / بانوان'}}</p>
-          <div class="event-inline-stats"><span><b>{{ongoing.toLocaleString('fa-IR')}}</b> بازی زنده</span><span>{{completed.toLocaleString('fa-IR')}} از {{totalGames.toLocaleString('fa-IR')}} بازی تمام شده</span><a :href="'/ovr?tournamentId='+encodeURIComponent(detail.id)" target="_blank" rel="noopener">نمایش زمین‌ها ↗</a></div>
-          <p class="update-status" :class="{'connection-error':error}"><span class="status-dot" aria-hidden="true"></span>{{error?'ارتباط قطع شده؛ اطلاعات ممکن است قدیمی باشد':'به‌روزرسانی خودکار · آخرین دریافت '+updated}}</p>
+          <h1>{{detail.name}}</h1><p>{{detailDateLabel}} · {{detail.ageCategory}} · {{detail.gender==='male'?'پسران / آقایان':'دختران / بانوان'}}</p>
+          <div class="event-inline-stats"><span v-if="period(detail.date)==='today'"><b>{{ongoing.toLocaleString('fa-IR')}}</b> بازی زنده</span><span>{{completed.toLocaleString('fa-IR')}} از {{totalGames.toLocaleString('fa-IR')}} بازی تمام شده</span><a v-if="period(detail.date)==='today'" :href="'/ovr?tournamentId='+encodeURIComponent(detail.id)" target="_blank" rel="noopener">نمایش زمین‌ها ↗</a></div>
+          <p v-if="period(detail.date)==='today'" class="update-status" :class="{'connection-error':error}"><span class="status-dot" aria-hidden="true"></span>{{error?'ارتباط قطع شده؛ اطلاعات ممکن است قدیمی باشد':'به‌روزرسانی خودکار · آخرین دریافت '+updated}}</p>
         </section>
         <PublicPlayerFinder v-if="tab==='results'||tab==='bracket'" :athletes="detail.athletes" :selected-id="selectedId" @select="choosePlayer" />
         <nav class="competition-tabs simple-tabs" aria-label="بخش‌های مسابقه"><button v-for="item in tabs" :key="item.id" :aria-pressed="tab===item.id" :class="{'selected':tab===item.id}" @click="selectTab(item.id)"><PublicIcon :name="item.id" class="tab-icon"/>{{item.label}}</button></nav>
         <div v-if="tab==='players'||tab==='teams'" class="filter-panel"><label class="person-search" for="person-search">{{tab==='teams'?'جستجوی رتبهٔ تیم':'جستجوی رتبهٔ بازیکن'}}<input id="person-search" v-model="personQuery" type="search" :placeholder="tab==='teams'?'نام تیم یا باشگاه…':'نام بازیکن، تیم یا مربی…'"></label><label v-if="tab!=='teams'" for="weight-filter">دستهٔ وزنی<select id="weight-filter" v-model="weight"><option value="">همه وزن‌ها</option><option v-for="w in weights" :key="w" :value="w">{{w}}</option></select></label><button v-if="personQuery||weight" class="text-link" @click="personQuery='';weight=''">پاک کردن فیلترها</button></div>
         <template v-if="tab==='bracket'"><div class="section-heading"><div><h2>{{selectedPlayer?'جدول وزن بازیکن شما':'جدول مسابقه'}}</h2><p>برای خواندن نام‌ها از + استفاده کنید. بازی‌های بازیکن انتخاب‌شده کادر سبز دارند.</p></div></div><BracketPdfExport :public-tournament="publicTournament" :selected-athlete-id="selectedId" hide-player-finder /></template>
-        <LiveScores v-else-if="tab==='results'" :tournament-id="detail.id" v-slot="{scores,error:liveError}"><section class="results-section">
+        <LiveScores v-else-if="tab==='results'" :tournament-id="detail.id" :enabled="period(detail.date)==='today'" :matches="detail.matches" :names="names" :courts="detail.courts" v-slot="{scores,error:liveError}"><section class="results-section">
           <p v-if="liveError" role="status" class="error-message">{{liveError}}</p>
-          <div v-if="selectedPlayer" class="my-game-summary"><div><small>{{selectedPlayer.name}}</small><h2>{{playerMessage}}</h2><p v-if="nextGame">بازی <b>{{number(nextGame).toLocaleString('fa-IR')}}</b> · {{nextGame.court>0?'زمین '+String.fromCharCode(64+nextGame.court)+' ('+nextGame.court.toLocaleString('fa-IR')+')':'زمین هنوز مشخص نشده'}} · حریف: <b>{{participant(nextGame,nextGame.athlete1Id===selectedId?2:1)}}</b></p></div><button class="secondary-button" @click="selectTab('bracket')">دیدن مسیر در جدول ←</button></div>
+          <div v-if="selectedPlayer" class="my-game-summary"><div><small>{{selectedPlayer.name}}</small><h2>{{playerMessage}}</h2><p v-if="nextGame">بازی <b dir="ltr">{{gameLabel(nextGame)}}</b> · {{nextGame.court>0?'زمین '+String.fromCharCode(64+nextGame.court)+' ('+nextGame.court.toLocaleString('fa-IR')+')':'زمین هنوز مشخص نشده'}} · حریف: <b>{{participant(nextGame,nextGame.athlete1Id===selectedId?2:1)}}</b></p></div><button class="secondary-button" @click="selectTab('bracket')">دیدن مسیر در جدول ←</button></div>
           <div class="games-toolbar"><div><h2>{{selectedPlayer?'بازی‌های '+selectedPlayer.name:'بازی‌ها و نتایج'}}</h2><p>{{selectedPlayer?'امتیاز و نتیجهٔ هر بازی در همان کارت نمایش داده می‌شود.':'ابتدا بازی‌های زنده، سپس نتیجه‌ها و بازی‌های در انتظار.'}}</p></div><label v-if="!selectedPlayer" for="game-weight">وزن<select id="game-weight" v-model="weight"><option value="">همه وزن‌ها</option><option v-for="w in weights" :key="w" :value="w">{{w}}</option></select></label></div>
           <div class="result-filters" role="group" aria-label="وضعیت بازی‌ها"><button v-for="filter in resultFilters" :key="filter.id" :aria-pressed="resultStatus===filter.id" @click="resultStatus=filter.id">{{filter.label}}</button></div>
           <p class="results-count" role="status">{{results.length.toLocaleString('fa-IR')}} بازی{{selectedPlayer?' برای بازیکن انتخاب‌شده':''}}</p>
@@ -368,7 +378,7 @@ td{font-size:13px}
 .results-section>.section-heading{margin-top:8px}.section-heading h2{color:#10284b;font-size:21px}.count-badge{background:#e1eaf4;color:#36577a;border:0;font-weight:700}
 .result-card{padding:18px;border-color:#dbe4ee;border-top:3px solid #b7c9dc;border-radius:16px;box-shadow:0 5px 16px #203d5906}.result-card header strong{font-size:16px;color:#17385c}.ongoing-card{border-color:#40bda0;border-top-color:#13ab85;box-shadow:0 5px 20px #16a08512}.match-status.ongoing{background:#087f64;color:#fff}.match-status.completed{background:#e9eef8;color:#3e5c87}.match-status{font-size:10px;font-weight:700}.match-meta{margin-bottom:12px}
 .athlete-row{background:#edf4ff;border-right:3px solid #4389e6;min-height:64px}.athlete-row.red{background:#fff0f3;border-right-color:#ef5a79}.athlete-row.is-winner{box-shadow:inset 0 0 0 1px #2ca98255}.corner-dot{display:none}.athlete-row strong{font-size:14px}.winner-label{background:#d1f4e4;color:#076a48;padding:4px 7px;border-radius:6px;font-weight:800}.result-card footer strong{color:#173c67;font-size:14px}
-.ranking-section{border-color:#d8e3ed;box-shadow:0 6px 22px #17385c06}.ranking-section th{background:#102a4e;color:#c4d7ed;font-weight:700}.ranking-section tbody tr:nth-child(even){background:#f7faff}.ranking-section tbody tr:hover{background:#edf7f4}.top-rank{background:#fff2c9;color:#966413;box-shadow:inset 0 0 0 1px #f0d58e}.points{color:#087e63;font-size:19px}
+.ranking-section{border-color:#d8e3ed;box-shadow:0 6px 22px #17385c06}.ranking-section th{background:#102a4e;color:#c4d7ed;font-weight:700}.ranking-section tbody tr:nth-child(even){background:#f7faff}.ranking-section tbody tr:hover{background:#edf7f4}.top-rank{background:#ddf5ed;color:#10654f;box-shadow:inset 0 0 0 1px #a5e2cd}.points{color:#087e63;font-size:19px}
 .today-card{border:1px solid #d5e3ee;border-top:4px solid #11a783;background:white}.today-card h3{color:#102a4e;font-size:23px}.competition-card{box-shadow:0 6px 24px #10244908}.competition-card:hover{transform:translateY(-2px);border-color:#37b99a}.primary-button{background:#0b8069;border-color:#0b8069}.search-panel.search-row{margin:0;align-items:center}.search-panel>svg{color:#68829c;flex-shrink:0}.search-panel input{border:0;background:#f6f9fc;min-width:0}.event-kind{font-size:14px;color:#1b6c60}.card-shortcuts a{font-size:12px}
 @media(max-width:800px){.event-stats{gap:16px}.event-summary{align-items:start}.event-summary>.secondary-button{font-size:11px}.discovery-mark{display:none}}
 @media(max-width:640px){.main-content{gap:16px;padding-top:16px}.page-width{padding-inline:12px}.event-heading,.discovery-hero{padding:22px 18px;border-radius:18px}.event-heading h1{font-size:27px}.event-heading .eyebrow{font-size:11px}.event-stats{width:100%;flex-basis:100%;gap:10px}.event-stats b{font-size:28px}.event-stats span{font-size:10px}.event-stats small{font-size:9px}.event-stats b small{font-size:13px}.event-summary{margin-top:18px;padding-top:18px;gap:18px}.event-progress{margin-top:18px}.event-heading .update-status{font-size:10px}.competition-tabs{top:4px;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;padding:5px;border-radius:13px}.competition-tabs button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:9px 2px;font-size:10px;min-height:62px}.competition-tabs .tab-icon{margin:0;width:21px;height:21px}.competition-tabs button span{display:none}.result-filters{gap:6px;margin-top:18px}.result-filters button{padding:7px 11px;font-size:11px}.filter-panel{padding:14px}.filter-panel label,.filter-panel select{min-width:0}.filter-panel label:not(.person-search){flex:1}.search-panel.search-row{padding:10px;gap:5px}.search-panel>svg{display:none}.search-panel .primary-button{padding-inline:12px}.search-panel input{font-size:12px;padding-inline:10px}.discovery-hero h1{font-size:36px}.discovery-hero p{font-size:12px}.result-card{padding:16px}}

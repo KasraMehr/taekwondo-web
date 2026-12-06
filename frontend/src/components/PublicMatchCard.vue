@@ -6,6 +6,7 @@ const ongoing = computed(() => props.match.status === 'ongoing')
 const completed = computed(() => props.match.status === 'completed')
 const label = computed(() => completed.value ? 'پایان‌یافته' : ongoing.value ? 'در حال برگزاری' : 'در انتظار شروع')
 const matchNumber = computed(() => Math.max(1, props.match.matchNumber || props.match.order))
+const matchLabel = computed(() => props.match.court > 0 ? `${String.fromCharCode(64 + props.match.court)}${matchNumber.value}` : matchNumber.value.toLocaleString('fa-IR'))
 const corners = computed(() => {
   const source = ongoing.value && props.live ? props.live.score : props.match.result
   const ids = [props.match.athlete1Id, props.match.athlete2Id]
@@ -21,7 +22,7 @@ const outcome = computed(() => {
 </script>
 <template>
   <article class="game-card" :class="{ live: ongoing, finished: completed }">
-    <header><span class="game-id"><small>شماره بازی</small><b>{{ matchNumber.toLocaleString('fa-IR') }}</b></span><span class="game-status">{{ label }}</span></header>
+    <header><span class="game-id"><small>شماره بازی</small><b dir="ltr">{{ matchLabel }}</b></span><span class="game-status">{{ label }}</span></header>
     <div class="game-location"><strong>{{ match.court > 0 ? `زمین ${String.fromCharCode(64 + match.court)} · ${match.court.toLocaleString('fa-IR')}` : 'زمین هنوز مشخص نشده' }}</strong><span>وزن <b dir="ltr">{{ match.weightCategory }}</b> · {{ match.side === 'final' ? 'فینال' : match.side === 'semifinal' ? 'نیمه‌نهایی' : `دور ${match.round.toLocaleString('fa-IR')}` }}</span></div>
     <p v-if="ongoing && live" class="score-caption">امتیاز زنده · راند {{ live.round.number.toLocaleString('fa-IR') }}</p>
     <p v-else-if="completed && hasRounds" class="score-caption">راندهای برده‌شده</p>

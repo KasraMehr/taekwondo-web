@@ -77,7 +77,7 @@ func TestPostgresTwoCourtsSaveResultsConcurrently(t *testing.T) {
 	}
 }
 
-func TestPostgresPublicReadDoesNotBlockOperatorsAndHidesPastEvents(t *testing.T) {
+func TestPostgresPublicReadDoesNotBlockOperatorsAndArchivesPastEvents(t *testing.T) {
 	pool := testutil.Database(t)
 	router := NewRouter(pool)
 	token, org := setupAccount(t, router, pool, "public-safety@example.test")
@@ -111,8 +111,25 @@ func TestPostgresPublicReadDoesNotBlockOperatorsAndHidesPastEvents(t *testing.T)
 		t.Fatal(err)
 	}
 	requestJSON(t, router, http.MethodGet, base+"/"+event.ID, token, nil, 200)
-	for _, url := range []string{"/api/v1/public/competitions/" + event.ID, "/api/v1/public/competitions/" + event.ID + "/live", "/api/v1/public/ovr?tournamentId=" + event.ID} {
+	archived := decode[map[string]any](t, requestJSON(t, router, http.MethodGet, "/api/v1/public/competitions/"+event.ID, "", nil, 200))
+	if archived["date"] != "2000-01-01" || archived["activeDay"] != float64(0) {
+		t.Fatalf("archived competition was not returned as a full historical event: %#v", archived)
+	}
+	archiveList := decode[struct { Items []struct { ID string `json:"id"` } `json:"items"` }](t, requestJSON(t, router, http.MethodGet, "/api/v1/public/competitions?q=Public%20lock%20test", "", nil, 200))
+	if len(archiveList.Items) != 1 || archiveList.Items[0].ID != event.ID {
+		t.Fatalf("archived competition missing from search: %#v", archiveList.Items)
+	}
+	for _, url := range []string{"/api/v1/public/competitions/" + event.ID + "/live", "/api/v1/public/ovr?tournamentId=" + event.ID} {
 		requestJSON(t, router, http.MethodGet, url, "", nil, 404)
+	}
+	// An event with a later scheduled day is not an archive yet.
+	if _, err = pool.Exec(t.Context(), `UPDATE tournaments SET settings=jsonb_set(settings,'{schedule,days}',jsonb_build_array(jsonb_build_object('day',2,'date',((now() AT TIME ZONE 'Asia/Tehran')::date+1)::text))) WHERE id=$1`, event.ID); err != nil {
+		t.Fatal(err)
+	}
+	requestJSON(t, router, http.MethodGet, "/api/v1/public/competitions/"+event.ID, "", nil, 404)
+	futureList := decode[struct { Items []struct { ID string `json:"id"` } `json:"items"` }](t, requestJSON(t, router, http.MethodGet, "/api/v1/public/competitions?q=Public%20lock%20test", "", nil, 200))
+	if len(futureList.Items) != 0 {
+		t.Fatal("an unfinished multi-day event appeared in the archive")
 	}
 	// A two-day event remains public on its second day.
 	if _, err = pool.Exec(t.Context(), `UPDATE tournaments SET settings=jsonb_set(settings,'{schedule,days}',jsonb_build_array(jsonb_build_object('day',2,'date',$2::text))) WHERE id=$1`, event.ID, today); err != nil {
