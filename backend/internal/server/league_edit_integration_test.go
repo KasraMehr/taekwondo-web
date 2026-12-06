@@ -10,6 +10,10 @@ import (
 
 func TestPostgresLeagueEditLockAndCoach(t *testing.T) {
 	pool := testutil.Database(t)
+	var today string
+	if err := pool.QueryRow(t.Context(), `SELECT ((now() AT TIME ZONE 'Asia/Tehran')::date)::text`).Scan(&today); err != nil {
+		t.Fatal(err)
+	}
 	router := NewRouter(pool)
 	token, org := setupAccount(t, router, pool, "league-edit@example.test")
 	base := "/api/v1/organizations/" + org
@@ -44,7 +48,7 @@ func TestPostgresLeagueEditLockAndCoach(t *testing.T) {
 	}
 	free := addAthlete("Free", nil)
 	member := addAthlete("Member", team.ID)
-	tour := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodPost, path+"/tournaments", token, map[string]any{"name": "Week 1", "date": "2026-11-18", "courts": 1, "stageId": l.Stages[0].ID, "weekId": l.Stages[0].Weeks[0].ID, "groupId": group}, 200))
+	tour := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodPost, path+"/tournaments", token, map[string]any{"name": "Week 1", "date": today, "courts": 1, "stageId": l.Stages[0].ID, "weekId": l.Stages[0].Weeks[0].ID, "groupId": group}, 200))
 	tp := base + "/tournaments/" + tour.ID
 	for _, a := range tour.Athletes {
 		requestJSON(t, router, http.MethodPost, tp+"/athletes/"+a.ID+"/weigh-in", token, map[string]any{"weightKg": 54}, 200)

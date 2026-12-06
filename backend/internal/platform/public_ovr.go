@@ -74,6 +74,9 @@ func (a *API) publicOVR(r *Request) (any, error) {
 		}
 		return nil, err
 	}
+	if activeDay == 0 {
+		return nil, notFound()
+	}
 	names := map[string]string{}
 	rows, err := r.Tx.Query(r.Context(), `SELECT athlete_id::text,data FROM tournament_entries WHERE tournament_id=$1`, id)
 	if err != nil {

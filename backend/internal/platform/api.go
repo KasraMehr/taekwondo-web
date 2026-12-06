@@ -56,6 +56,9 @@ func forbidden() error                      { return httpError{403, "permission 
 func notFound() error                       { return httpError{404, "resource not found"} }
 func (r *Request) Context() context.Context { return r.C.Request.Context() }
 func (r *Request) Service() tournaments.TournamentService {
+	if strings.HasPrefix(r.C.FullPath(), "/api/v1/public/") {
+		return tournaments.NewTournamentService(tournaments.NewReadOnlyTournamentRepository(r.Tx, r.OrganizationID))
+	}
 	return tournaments.NewTournamentService(tournaments.NewTournamentRepository(r.Tx, r.OrganizationID))
 }
 func (r *Request) require(roles ...string) error {
@@ -98,7 +101,11 @@ func (a *API) route(auth, scoped bool, fn endpoint) gin.HandlerFunc {
 				return
 			}
 		}
-		tx, err := a.DB.Begin(c.Request.Context())
+		opts := pgx.TxOptions{}
+		if strings.HasPrefix(c.FullPath(), "/api/v1/public/") {
+			opts = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+		}
+		tx, err := a.DB.BeginTx(c.Request.Context(), opts)
 		if err != nil {
 			writeError(c, err)
 			return
