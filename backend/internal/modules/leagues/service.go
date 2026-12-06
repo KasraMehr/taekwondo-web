@@ -508,10 +508,15 @@ func (s *Service) AddAthlete(ctx context.Context, leagueID string, in AddAthlete
 	return nil, ErrNotFound
 }
 
-// New team members join weeks whose competition day has not started. Existing
-// matches, draw positions, numbers and results are never changed here.
+// New members join open weeks; completed weights and closed weeks retain their
+// historical roster. A later day without a draw must remain open for arrivals.
 func (s *Service) attachNewAthleteToLeagueTournaments(ctx context.Context, leagueID, athleteID, profileID, name, club, coach, weight string, ranking *int, groupID, teamID *string) error {
-	rows, err := s.db.Query(ctx, `SELECT t.id::text FROM tournaments t LEFT JOIN league_teams lt ON lt.id=$3::uuid WHERE t.league_id=$1 AND t.organization_id=$4 AND (t.group_id IS NULL OR t.group_id IS NOT DISTINCT FROM COALESCE($2::uuid,lt.group_id)) ORDER BY t.created_at`, leagueID, groupID, teamID, s.organizationID)
+	rows, err := s.db.Query(ctx, `SELECT t.id::text FROM tournaments t
+ JOIN league_weeks w ON w.id=t.week_id JOIN league_stages st ON st.id=w.stage_id
+ LEFT JOIN league_teams lt ON lt.id=$3::uuid
+ WHERE t.league_id=$1 AND t.organization_id=$4 AND NOT w.locked AND st.status<>'completed'
+ AND (t.group_id IS NULL OR t.group_id IS NOT DISTINCT FROM COALESCE($2::uuid,lt.group_id))
+ ORDER BY t.id`, leagueID, groupID, teamID, s.organizationID)
 	if err != nil {
 		return err
 	}
@@ -531,8 +536,26 @@ func (s *Service) attachNewAthleteToLeagueTournaments(ctx context.Context, leagu
 	}
 	ts := tournaments.NewTournamentService(tournaments.NewTournamentRepository(s.db, s.organizationID))
 	for _, tournamentID := range ids {
+		t, getErr := ts.GetByID(ctx, tournamentID)
+		if getErr != nil {
+			return getErr
+		}
+		if !acceptsLateLeagueAthlete(t, weight) {
+			continue
+		}
+		entryRanking := ranking
+		previous, seedErr := s.previousWeekSeeds(ctx, t)
+		if seedErr != nil {
+			return seedErr
+		}
+		if ranks, ok := previous[weight]; ok {
+			entryRanking = nil
+			if rank, found := ranks[profileID]; found {
+				entryRanking = &rank
+			}
+		}
 		pid := profileID
-		_, addErr := ts.AddAthlete(ctx, tournamentID, tournaments.AddAthleteInput{ID: athleteID, ProfileID: &pid, Name: name, Club: club, Coach: coach, WeightCategory: weight, Ranking: ranking})
+		_, addErr := ts.AddAthlete(ctx, tournamentID, tournaments.AddAthleteInput{ID: athleteID, ProfileID: &pid, Name: name, Club: club, Coach: coach, WeightCategory: weight, Ranking: entryRanking})
 		if errors.Is(addErr, tournaments.ErrAthleteLocked) {
 			continue
 		}
@@ -545,6 +568,29 @@ func (s *Service) attachNewAthleteToLeagueTournaments(ctx context.Context, leagu
 		}
 	}
 	return nil
+}
+
+func acceptsLateLeagueAthlete(t *tournaments.Tournament, weight string) bool {
+	categoryFound, categoryDone, allDone, lastDay := false, true, len(t.Matches) > 0, 1
+	for _, m := range t.Matches {
+		done := m.Status != nil && *m.Status == tournaments.MatchStatusCompleted
+		allDone = allDone && done
+		if m.Day > lastDay {
+			lastDay = m.Day
+		}
+		if m.WeightCategory == weight {
+			categoryFound = true
+			categoryDone = categoryDone && done
+		}
+	}
+	if categoryFound {
+		return !categoryDone
+	}
+	day := 1
+	if t.Settings != nil && t.Settings.Schedule.CategoryDays[weight] > 0 {
+		day = t.Settings.Schedule.CategoryDays[weight]
+	}
+	return !allDone || day > lastDay
 }
 
 func (s *Service) UpdateAthlete(ctx context.Context, leagueID, athleteID string, in UpdateAthleteInput) (*Athlete, error) {

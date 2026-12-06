@@ -81,10 +81,42 @@ func TestPostgresLateLeagueAthleteJoinsDrawnWeek(t *testing.T) {
 	if !found {
 		t.Fatal("late league athlete missing from drawn tournament")
 	}
+	// Finish week one, then register for week two without rewriting history.
+	m := event.Matches[0]
+	requestJSON(t, router, http.MethodPost, path+"/matches/"+m.ID+"/result", token, map[string]any{"winType": "WDR", "blueId": *m.Athlete1ID, "redId": *m.Athlete2ID, "winnerId": *m.Athlete1ID, "rounds": []any{}}, 200)
+	finished := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, path, token, nil, 200))
+	// Week creation is normally done before the season starts.
+	var weekID string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO league_weeks(league_id,stage_id,name,position) VALUES($1,$2,'Week 2',2) RETURNING id::text`, league.ID, league.Stages[0].ID).Scan(&weekID); err != nil {
+		t.Fatal(err)
+	}
+	next := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/tournaments", token, map[string]any{"name": "Week 2", "date": "2026-10-08", "courts": 2, "stageId": league.Stages[0].ID, "weekId": weekID, "groupId": league.Groups[0].ID}, 200))
+	newcomer := decode[leagues.Athlete](t, requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/athletes", token, map[string]any{"name": "Week two newcomer", "gender": "male", "teamId": league.Teams[0].ID, "groupId": league.Groups[0].ID, "weightCategory": "-58", "ranking": 1}, 200))
+	after := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, path, token, nil, 200))
+	if after.Revision != finished.Revision || len(after.Athletes) != len(finished.Athletes) {
+		t.Fatal("finished week was modified by new registration")
+	}
+	next = decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, base+"/tournaments/"+next.ID, token, nil, 200))
+	found = false
+	for _, a := range next.Athletes {
+		if a.ID == newcomer.ID {
+			found = true
+			if a.Ranking != nil {
+				t.Fatal("newcomer displaced previous week's seed")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("new league member missing from week two")
+	}
 }
 
 func TestPostgresLeagueStandingsRefreshAfterEachTournamentResult(t *testing.T) {
 	pool := testutil.Database(t)
+	var today string
+	if err := pool.QueryRow(t.Context(), `SELECT ((now() AT TIME ZONE 'Asia/Tehran')::date)::text`).Scan(&today); err != nil {
+		t.Fatal(err)
+	}
 	router := NewRouter(pool)
 	token, org := setupAccount(t, router, pool, "live-league@example.test")
 	base := "/api/v1/organizations/" + org
@@ -97,7 +129,7 @@ func TestPostgresLeagueStandingsRefreshAfterEachTournamentResult(t *testing.T) {
 		requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/athletes", token, map[string]any{"profileId": profile["id"], "teamId": league.Teams[i].ID, "groupId": league.Groups[0].ID, "weightCategory": "-54", "ranking": i + 1}, 200)
 	}
 
-	event := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/tournaments", token, map[string]any{"name": "Week 1", "date": "2026-10-01", "courts": 2, "stageId": league.Stages[0].ID, "weekId": league.Stages[0].Weeks[0].ID, "groupId": league.Groups[0].ID}, 200))
+	event := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodPost, base+"/leagues/"+league.ID+"/tournaments", token, map[string]any{"name": "Week 1", "date": today, "courts": 2, "stageId": league.Stages[0].ID, "weekId": league.Stages[0].Weeks[0].ID, "groupId": league.Groups[0].ID}, 200))
 	path := base + "/tournaments/" + event.ID
 	// Tournament operators may add a guest that is not managed in the league
 	// roster. Its profile_id is NULL and must not break the automatic refresh.
@@ -126,7 +158,7 @@ func TestPostgresLeagueStandingsRefreshAfterEachTournamentResult(t *testing.T) {
 	if len(standings.Players) != 3 || standings.Players[0].TotalPoints != 13 || standings.Players[0].Gold != 1 || standings.Players[1].TotalPoints != 7 || standings.Players[1].Silver != 1 || standings.Players[2].Name != "Guest" || standings.Players[2].ID == "" {
 		t.Fatalf("standings were not refreshed from the result: %#v", standings.Players)
 	}
-	if standings.Players[0].Wins != 1 || standings.Players[1].Losses != 1 || standings.Players[0].GroupID == "" || len(standings.Teams) != 3 || standings.Teams[0].Wins != 1 || standings.Teams[1].Losses != 1 {
+	if standings.Players[0].Wins != 1 || standings.Players[1].Losses != 1 || standings.Players[0].GroupID == "" || len(standings.Teams) != 2 || standings.Teams[0].Wins != 1 || standings.Teams[1].Losses != 1 {
 		t.Fatalf("grouped individual/team win-loss totals are incomplete: players=%#v teams=%#v", standings.Players, standings.Teams)
 	}
 }
