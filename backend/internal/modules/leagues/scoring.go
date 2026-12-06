@@ -126,7 +126,11 @@ func ScoreTournament(t *tournaments.Tournament, cfg ScoringConfig, teams map[str
 				loserID = *semi.Athlete2ID
 			}
 			bronze := athletes[loserID]
-			be := add(bronze, "bronze", "medal:"+category+":bronze:"+semi.ID)
+			place := "fourth"
+			if *semi.WinnerID == *final.WinnerID {
+				place = "third"
+			}
+			be := add(bronze, "bronze", "medal:"+category+":bronze:"+semi.ID+":"+place)
 			be.Points, be.Bronze = cfg.Bronze, 1
 		}
 	}

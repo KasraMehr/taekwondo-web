@@ -252,7 +252,7 @@ func TestSeedOrderAndByes(t *testing.T) {
 	if got := bracketSeedOrder(8); !reflect.DeepEqual(got, []int{1, 8, 5, 4, 3, 6, 7, 2}) {
 		t.Fatal(got)
 	}
-	for n := 2; n <= 33; n++ {
+	for n := 2; n <= 65; n++ {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			s, r, id := newFixture(t)
 			enter(t, s, id, "-54", n)
