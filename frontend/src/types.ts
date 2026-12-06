@@ -616,6 +616,8 @@ export interface GroupTeamRankings {
 }
 
 export interface LeagueAthlete {
+    profileId?: string
+    teamId?: string | null
     coachName?: string
     id: string
     name: string

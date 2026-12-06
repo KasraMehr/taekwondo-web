@@ -2,21 +2,21 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { roundTotals } from '../utils/scoring'
 import type { MatchRound } from '../types'
-type CourtMatch={id:string;court:number;status:string;matchNumber:number|null;order:number}
-const props=defineProps<{tournamentId:string;names?:Map<string,{name:string}>;matches?:CourtMatch[];courts?:number}>()
+type CourtMatch={id:string;court:number;status:string;matchNumber:number|null;order:number;athlete1Id?:string|null;athlete2Id?:string|null}
+const props=defineProps<{tournamentId:string;enabled?:boolean;names?:Map<string,{name:string}>;matches?:CourtMatch[];courts?:number}>()
 const selectedCourt=ref(0)
 const courtLabel=(court:number)=>String.fromCharCode(64+Math.max(1,Math.min(26,court)))
 type Score={version:number;blueId:string;redId:string;activeRound:number;rounds:MatchRound[]}
 const scores=ref<Record<string,{score:Score;updatedAt:string}>>({}),error=ref('')
 let generation=0,timer:ReturnType<typeof setTimeout>|undefined,controller:AbortController|undefined
-watch(()=>props.tournamentId,async id=>{
+watch(()=>[props.tournamentId,props.enabled] as const,async ([id,enabled])=>{
   const current=++generation;clearTimeout(timer);controller?.abort();scores.value={};error.value='';selectedCourt.value=0
-  if(!id)return
+  if(!id||enabled===false)return
   async function load(){
     controller=new AbortController()
     try{const response=await fetch(`/api/v1/public/competitions/${id}/live`,{signal:controller.signal,cache:'no-store'});if(!response.ok)throw new Error('ارتباط امتیاز زنده قطع است');const data=await response.json();if(current===generation){scores.value=data;error.value=''}}
     catch(e:any){if(e.name!=='AbortError'&&current===generation)error.value='ارتباط امتیاز زنده قطع است؛ امتیاز نمایش‌داده‌شده ممکن است قدیمی باشد.'}
-    finally{if(current===generation)timer=setTimeout(load,1000)}
+    finally{if(current===generation)timer=setTimeout(load,2000)}
   }
   await load()
 },{immediate:true})
@@ -27,21 +27,22 @@ const cardsByMatch=computed(()=>Object.fromEntries(cards.value.map(card=>[card.i
 
 const courtPanels=computed(()=>Array.from({length:Math.max(1,props.courts??4)},(_,i)=>{
  const court=i+1
- const entries=cards.value.filter(card=>props.matches?.some(match=>match.id===card.id&&match.court===court&&match.status!=='completed'))
+ const entries=(props.matches??[]).filter(match=>match.court===court&&match.status==='ongoing').sort((a,b)=>(a.matchNumber??a.order)-(b.matchNumber??b.order)).map(match=>({match,live:cardsByMatch.value[match.id]}))
  return {court,enabled:court<=(props.courts??4),entries}
 }).filter(panel=>!selectedCourt.value||panel.court===selectedCourt.value))
-const matchNumber=(id:string)=>{const match=props.matches?.find(m=>m.id===id);return match?Math.max(1,match.matchNumber||match.order):''}
+const matchNumber=(match:CourtMatch)=>Math.max(1,match.matchNumber||match.order)
+const cornerName=(match:CourtMatch,live:typeof cards.value[number]|undefined,color:'blue'|'red')=>props.names?.get((color==='blue'?(live?.score.blueId??match.athlete1Id):(live?.score.redId??match.athlete2Id))||'')?.name||'در انتظار بازیکن'
 </script>
 <template>
-  <slot :scores="cardsByMatch" :error="error">
-  <section v-if="matches" class="court-board" dir="rtl" aria-label="نتایج زنده زمین‌ها">
+  <section v-if="matches&&enabled!==false" class="court-board" dir="rtl" aria-label="نتایج زنده زمین‌ها">
 <h2><b><i aria-hidden="true"></i> روی زمین، همین حالا</b><span>امتیاز زندهٔ راند</span></h2>
 <div class="court-filters" aria-label="انتخاب زمین"><button :aria-pressed="selectedCourt===0" @click="selectedCourt=0">همه زمین‌ها</button><button v-for="court in Math.max(1,courts??4)" :key="court" :aria-pressed="selectedCourt===court" @click="selectedCourt=court">زمین {{courtLabel(court)}}</button></div>
 <p v-if="error" role="alert" class="live-error">{{error}}</p>
-<div class="court-grid" :class="{single:selectedCourt}" dir="ltr"><article v-for="panel in courtPanels" :key="panel.court" class="court-panel" dir="rtl"><header><b>زمین {{courtLabel(panel.court)}}</b><span>{{panel.entries.length?'● زنده':'آماده'}}</span></header><div v-for="card in panel.entries" :key="card.id" class="court-game"><p class="round-label">بازی {{courtLabel(panel.court)}}{{matchNumber(card.id)}} · راند {{card.round.number}}</p><div class="score-row blue"><span>{{names?.get(card.score.blueId)?.name||'آبی'}}</span><strong>{{card.totals.blue}}</strong></div><div class="score-row red"><span>{{names?.get(card.score.redId)?.name||'قرمز'}}</span><strong>{{card.totals.red}}</strong></div></div><p v-if="!panel.entries.length" class="court-empty">{{panel.enabled?'هنوز امتیاز زنده‌ای ثبت نشده':'این زمین در مسابقه فعال نیست'}}</p></article></div>
+<div class="court-grid" :class="{single:selectedCourt,four:courts===4&&!selectedCourt}" dir="ltr"><article v-for="panel in courtPanels" :key="panel.court" class="court-panel" dir="rtl"><header><b>زمین {{courtLabel(panel.court)}}</b><span>{{panel.entries.length?'● در حال برگزاری':'آماده'}}</span></header><div v-for="entry in panel.entries" :key="entry.match.id" class="court-game"><p class="round-label">بازی {{courtLabel(panel.court)}}{{matchNumber(entry.match)}} · {{entry.live?'راند '+entry.live.round.number:'در انتظار اولین امتیاز'}}</p><div class="score-row blue"><span>{{cornerName(entry.match,entry.live,'blue')}}</span><strong>{{entry.live?.totals.blue??'—'}}</strong></div><div class="score-row red"><span>{{cornerName(entry.match,entry.live,'red')}}</span><strong>{{entry.live?.totals.red??'—'}}</strong></div></div><p v-if="!panel.entries.length" class="court-empty">{{panel.enabled?'در این زمین بازیِ در حال برگزاری نیست':'این زمین در مسابقه فعال نیست'}}</p></article></div>
 <p class="live-note">امتیازها خودکار به‌روز می‌شوند؛ نتیجهٔ نهایی در فهرست بازی‌ها ثبت می‌شود.</p>
 </section>
-<section v-else-if="cards.length||error" dir="rtl" class="space-y-3">
+  <slot :scores="cardsByMatch" :error="error">
+<section v-if="!matches&&(cards.length||error)" dir="rtl" class="space-y-3">
     <h2 class="text-lg font-bold">امتیاز زندهٔ بازی‌ها</h2>
     <p v-if="error" role="alert" class="rounded-lg bg-rose-100 p-3 text-sm text-rose-800">{{error}}</p>
     <div class="grid gap-3 md:grid-cols-2"><article v-for="card in cards" :key="card.id" class="overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-800"><header class="bg-white p-3 text-center text-sm font-bold">راند {{card.round.number}}</header><div class="grid grid-cols-2" dir="ltr"><div class="bg-blue-50 p-5 text-center text-blue-800"><p>{{names?.get(card.score.blueId)?.name||'آبی'}}</p><strong class="text-4xl">{{card.totals.blue}}</strong></div><div class="bg-rose-50 p-5 text-center text-rose-800"><p>{{names?.get(card.score.redId)?.name||'قرمز'}}</p><strong class="text-4xl">{{card.totals.red}}</strong></div></div><p class="p-2 text-center text-xs text-slate-500">امتیاز جاری است؛ نتیجهٔ نهایی هنوز ثبت نشده.</p></article></div>
@@ -77,6 +78,7 @@ const matchNumber=(id:string)=>{const match=props.matches?.find(m=>m.id===id);re
 .court-board h2{font-size:21px;color:#123451}.court-board h2 b{display:flex;align-items:center;gap:10px}.court-board h2 i{width:9px;height:9px;border-radius:50%;background:#08a97c;box-shadow:0 0 0 5px #08a97c15}.court-board h2 span{color:#56778a}
 .court-filters{margin:18px 0 14px;gap:7px}.court-filters button{background:#fff;border-color:#d2e3e7;color:#42627d;border-radius:22px;min-height:40px;font-size:12px}.court-filters button[aria-pressed=true]{background:#123451;border-color:#123451}
 .court-grid{aspect-ratio:auto;min-height:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}.court-grid.single{grid-template-columns:1fr}
+.court-grid.four{grid-template-columns:repeat(2,minmax(0,1fr))}
 .court-panel{background:#fff;border:1px solid #cedeea;border-radius:14px}.court-panel header{background:#112b4b;border:0;color:#fff;padding:12px 14px}.court-panel header span{color:#7ef0ce;font-weight:700}.court-game{padding:7px 4px 9px}.court-game+.court-game{border-top:1px solid #e2e8f0}.round-label{color:#5a718b;font-weight:700;font-size:11px;padding:5px 0 9px}
 .score-row{min-height:52px;padding:9px 12px;margin:5px 6px;border-radius:9px}.score-row span{font-weight:700;font-size:13px}.score-row strong{font-size:32px;font-variant-numeric:tabular-nums;flex-shrink:0}.blue{background:#e8f1ff;color:#1551a2;border-right:3px solid #397de0}.red{background:#fff0f3;color:#b2264a;border-right:3px solid #e1486d}
 .court-empty{padding:22px 14px;font-size:12px;line-height:1.9;color:#6a8095}.live-note{font-size:11px;color:#5a7a83;margin-top:14px}

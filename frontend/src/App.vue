@@ -15,6 +15,7 @@ import TeamTournamentPage from './components/TeamTournoment/TeamTournamentPage.v
 import { loadWebLeagues, loadWebTournaments, loginWeb, savedSession, saveSession } from './webApi'
 import PublicOVR from './components/PublicOVR.vue'
 import PublicCompetitions from './components/PublicCompetitions.vue'
+import PublicLanding from './components/PublicLanding.vue'
 import WeighInOVR from './components/WeighInOVR.vue'
 import AthletePortal from './components/AthletePortal.vue'
 import { webApi } from './webApi'
@@ -32,6 +33,7 @@ const portal = ref<any>(null)
 async function refreshPortal(){ portal.value = await webApi().call('/athlete-portal') }
 const isPublicOVR = /^\/ovr(?:\/[1-9]\d*)?\/?$/i.test(location.pathname)
 const isPublicCompetitions = /^\/competitions(?:\/[^/]+)?\/?$/i.test(location.pathname)
+const isLanding = /^\/$/.test(location.pathname)
 const isWeighInOVR = /^\/ovr\/weigh-in(?:\/[1-9]\d*)?\/?$/i.test(location.pathname)
 function applyUrl(){
   const parts=location.pathname.split('/').filter(Boolean)
@@ -41,7 +43,7 @@ function applyUrl(){
   if(parts[0]==='leagues'&&parts[1]&&leagueStore.leagues.some(l=>l.id===parts[1])){leagueStore.selectLeague(parts[1]);ui.page='league';ui.leagueTab=(parts[2]||'setup') as any;return}
   ui.goHome()
 }
-function currentUrl(){if(ui.page==='poomsaeLeague'&&ui.poomsaeLeagueId)return `/poomsae-leagues/${ui.poomsaeLeagueId}${ui.poomsaeLeagueTab==='overview'?'':`/${ui.poomsaeLeagueTab}`}`;if(ui.page==='poomsae'&&ui.poomsaeEventId)return `/poomsae/${ui.poomsaeEventId}/${ui.poomsaeTab}${ui.poomsaeDivisionId?'?division='+encodeURIComponent(ui.poomsaeDivisionId):''}`;if(ui.page==='tournament'&&tournamentStore.currentTournamentId)return`/tournaments/${tournamentStore.currentTournamentId}${ui.tab==='athletes'?'':`/${ui.tab}`}`;if(ui.page==='league'&&leagueStore.currentLeagueId)return`/leagues/${leagueStore.currentLeagueId}${ui.leagueTab==='setup'?'':`/${ui.leagueTab}`}`;return ui.homeSection==='poomsae'?'/poomsae':'/'}
+function currentUrl(){if(ui.page==='poomsaeLeague'&&ui.poomsaeLeagueId)return `/poomsae-leagues/${ui.poomsaeLeagueId}${ui.poomsaeLeagueTab==='overview'?'':`/${ui.poomsaeLeagueTab}`}`;if(ui.page==='poomsae'&&ui.poomsaeEventId)return `/poomsae/${ui.poomsaeEventId}/${ui.poomsaeTab}${ui.poomsaeDivisionId?'?division='+encodeURIComponent(ui.poomsaeDivisionId):''}`;if(ui.page==='tournament'&&tournamentStore.currentTournamentId)return`/tournaments/${tournamentStore.currentTournamentId}${ui.tab==='athletes'?'':`/${ui.tab}`}`;if(ui.page==='league'&&leagueStore.currentLeagueId)return`/leagues/${leagueStore.currentLeagueId}${ui.leagueTab==='setup'?'':`/${ui.leagueTab}`}`;return ui.homeSection==='poomsae'?'/poomsae':'/admin'}
 async function hydrate(){
   loading.value=true;ready.value=false;error.value=''
   try {
@@ -56,9 +58,9 @@ async function hydrate(){
     applyUrl()
   }catch(e:any){const message=e?.message||'دریافت اطلاعات ناموفق بود';if((e instanceof ApiError&&e.status===401)||/session expired|authentication required|invalid session/i.test(message)){saveSession(null);session.value=null;ui.goHome();error.value=''}else{error.value=message;applyUrl()}}finally{loading.value=false;ready.value=true}
 }
-async function submitLogin(){loading.value=true;error.value='';try{session.value=await loginWeb(form.email,form.password);await hydrate()}catch(e:any){error.value=e?.message||'ورود ناموفق بود'}finally{loading.value=false}}
+async function submitLogin(){loading.value=true;error.value='';try{session.value=await loginWeb(form.email,form.password);await hydrate();if(session.value&&location.pathname==='/login')history.replaceState({},'',currentUrl())}catch(e:any){error.value=e?.message||'ورود ناموفق بود'}finally{loading.value=false}}
 function logout(){if(poomsaeStore.dirtyCount&&!confirm('نمرهٔ ذخیره‌نشده دارید. بدون ذخیره خارج می‌شوید؟'))return;poomsaeStore.reset();saveSession(null);session.value=null;portal.value=null;error.value='';ui.goHome()}
-onMounted(()=>{if(session.value && !isPublicOVR && !isWeighInOVR && !isPublicCompetitions)hydrate()})
+onMounted(()=>{if(session.value && !isLanding && !isPublicOVR && !isWeighInOVR && !isPublicCompetitions)hydrate()})
 onMounted(()=>window.addEventListener('popstate',applyUrl))
 function beforeLeave(e:BeforeUnloadEvent){if(poomsaeStore.dirtyCount){e.preventDefault();e.returnValue=''}}
 onMounted(()=>window.addEventListener('beforeunload',beforeLeave))
@@ -67,7 +69,8 @@ watch([()=>ui.page,()=>ui.tab,()=>ui.leagueTab,()=>ui.poomsaeLeagueId,()=>ui.poo
 </script>
 
 <template>
-  <PublicCompetitions v-if="isPublicCompetitions" />
+  <PublicLanding v-if="isLanding" />
+  <PublicCompetitions v-else-if="isPublicCompetitions" />
   <WeighInOVR v-else-if="isWeighInOVR" />
   <PublicOVR v-else-if="isPublicOVR" />
   <div v-else-if="!session" class="flex min-h-screen items-center justify-center bg-slate-100 px-4 text-slate-800">
