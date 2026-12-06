@@ -6,6 +6,7 @@ import type { AthleteDraft, LeagueAthlete } from '../../types'
 const props = defineProps<{
   open: boolean
   locked?: boolean
+  nameLocked?: boolean
   initialClubId?: string | null
   groups?: Array<{id:string;name:string}>
   /** جنسیت لیگ؛ روی ورزشکار همین ثبت می‌شود */
@@ -119,7 +120,7 @@ function submit() {
             <input
                 ref="nameInput"
                 v-model="form.name"
-                :disabled="locked"
+                :disabled="locked || nameLocked"
                 required
                 autocomplete="off"
                 placeholder="مثال: علی رضایی"

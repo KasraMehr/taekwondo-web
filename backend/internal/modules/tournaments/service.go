@@ -300,6 +300,7 @@ type UpdateTournamentInput struct {
 
 type AddAthleteInput struct {
 	ProfileID      *string `json:"profileId"`
+	TeamID         *string `json:"teamId,omitempty"`
 	Coach          string  `json:"coach"`
 	ID             string  `json:"id"`
 	Name           string  `json:"name"`
@@ -1030,6 +1031,7 @@ func (s *tournamentService) AddAthlete(
 
 	athlete := TournamentAthlete{
 		ProfileID:      cloneStringPointer(input.ProfileID),
+		TeamID:         cloneStringPointer(input.TeamID),
 		Coach:          strings.TrimSpace(input.Coach),
 		ID:             athleteID,
 		Number:         nextAthleteNumber(tournament.Athletes),

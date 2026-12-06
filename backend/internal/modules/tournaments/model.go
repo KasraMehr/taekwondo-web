@@ -176,6 +176,7 @@ type Tournament struct {
 
 type TournamentAthlete struct {
 	ProfileID          *string             `json:"profileId,omitempty"`
+	TeamID             *string             `json:"teamId,omitempty"`
 	Coach              string              `json:"coach,omitempty"`
 	ID                 string              `json:"id"`
 	Number             int                 `json:"number,omitempty"`

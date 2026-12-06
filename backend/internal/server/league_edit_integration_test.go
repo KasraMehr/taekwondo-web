@@ -77,6 +77,12 @@ func TestPostgresLeagueEditLockAndCoach(t *testing.T) {
 			t.Fatalf("published score was not recalculated: %+v", player)
 		}
 	}
+	m := tour.Matches[0]
+	requestJSON(t, router, http.MethodPost, tp+"/matches/"+m.ID+"/result", token, map[string]any{"winType": "WDR", "blueId": *m.Athlete1ID, "redId": *m.Athlete2ID, "winnerId": *m.Athlete1ID, "rounds": []any{}}, 200)
+	requestJSON(t, router, http.MethodPost, path+"/tournaments/"+tour.ID+"/publish", token, nil, 200)
+	standings = decode[leagues.Standings](t, requestJSON(t, router, http.MethodGet, path+"/standings", token, nil, 200))
+	weekOneTeamPoints := standings.Teams[0].TotalPoints
+	completedWeekOne := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, tp, token, nil, 200))
 	lockedSettings := l.Settings
 	lockedSettings.TeamsToPromote++
 	requestJSON(t, router, http.MethodPut, path+"/settings", token, lockedSettings, 409)
@@ -86,10 +92,74 @@ func TestPostgresLeagueEditLockAndCoach(t *testing.T) {
 	requestJSON(t, router, http.MethodPut, path+"/teams/"+team.ID, token, map[string]any{"groupId": l.Groups[1].ID, "active": true}, 409)
 	requestJSON(t, router, http.MethodPost, path+"/stages/"+firstStage+"/weeks", token, map[string]any{"name": "Extra"}, 409)
 	requestJSON(t, router, http.MethodDelete, path+"/athletes/"+member.ID, token, nil, 409)
+	weekTwo := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodPost, path+"/tournaments", token, map[string]any{"name": "Week 2", "date": today, "courts": 1, "stageId": l.Stages[0].ID, "weekId": l.Stages[0].Weeks[1].ID, "groupId": group}, 200))
 	update := map[string]any{"teamId": nil, "groupId": group, "weightCategory": "-54", "coachName": "Updated Coach", "active": true}
 	requestJSON(t, router, http.MethodPut, path+"/athletes/"+free.ID, token, update, 200)
 	update["teamId"] = team.ID
-	requestJSON(t, router, http.MethodPut, path+"/athletes/"+free.ID, token, update, 409)
+	requestJSON(t, router, http.MethodPut, path+"/athletes/"+free.ID, token, update, 200)
+	update["weightCategory"] = "-58"
+	requestJSON(t, router, http.MethodPut, path+"/athletes/"+free.ID, token, update, 200)
+	oldWeek := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, tp, token, nil, 200))
+	if oldWeek.Revision != completedWeekOne.Revision || len(oldWeek.Matches) != len(completedWeekOne.Matches) || oldWeek.Matches[0].WinnerID == nil || *oldWeek.Matches[0].WinnerID != *completedWeekOne.Matches[0].WinnerID {
+		t.Fatal("week one result or revision changed after roster transfer")
+	}
+	newWeek := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, base+"/tournaments/"+weekTwo.ID, token, nil, 200))
+	for _, entry := range oldWeek.Athletes {
+		if entry.ID == free.ID && (entry.TeamID != nil || entry.WeightCategory != "-54") {
+			t.Fatalf("week one entry changed after transfer: %+v", entry)
+		}
+	}
+	var updatedWeekTwo bool
+	for _, entry := range newWeek.Athletes {
+		if entry.ID == free.ID {
+			updatedWeekTwo = true
+			if entry.TeamID == nil || *entry.TeamID != team.ID || entry.WeightCategory != "-58" {
+				t.Fatalf("week two entry did not follow roster: %+v", entry)
+			}
+		}
+	}
+	if !updatedWeekTwo {
+		t.Fatal("week two entrant missing")
+	}
+	requestJSON(t, router, http.MethodPost, path+"/tournaments/"+tour.ID+"/publish", token, nil, 200)
+	standings = decode[leagues.Standings](t, requestJSON(t, router, http.MethodGet, path+"/standings", token, nil, 200))
+	if len(standings.Teams) != 1 || standings.Teams[0].WeighInPoints != 5 || standings.Teams[0].TotalPoints != weekOneTeamPoints {
+		t.Fatalf("week one points moved to the new team: %+v", standings.Teams)
+	}
+	otherGroup := l.Groups[1].ID
+	otherClub := decode[map[string]any](t, requestJSON(t, router, http.MethodPost, base+"/clubs", token, map[string]any{"name": "Team B"}, 200))
+	otherLeague := decode[leagues.League](t, requestJSON(t, router, http.MethodPost, path+"/teams", token, map[string]any{"clubId": otherClub["id"], "groupId": otherGroup}, 200))
+	var otherTeamID string
+	for _, candidate := range otherLeague.Teams {
+		if candidate.ClubID == otherClub["id"] {
+			otherTeamID = candidate.ID
+		}
+	}
+	if otherTeamID == "" {
+		t.Fatal("second team missing")
+	}
+	otherWeekTwo := decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodPost, path+"/tournaments", token, map[string]any{"name": "Week 2 B", "date": today, "courts": 1, "stageId": l.Stages[0].ID, "weekId": l.Stages[0].Weeks[1].ID, "groupId": otherGroup}, 200))
+	update["teamId"], update["groupId"] = otherTeamID, otherGroup
+	requestJSON(t, router, http.MethodPut, path+"/athletes/"+free.ID, token, update, 200)
+	newWeek = decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, base+"/tournaments/"+weekTwo.ID, token, nil, 200))
+	for _, entry := range newWeek.Athletes {
+		if entry.ID == free.ID {
+			t.Fatal("transferred entrant remained in the old group")
+		}
+	}
+	otherWeekTwo = decode[tournaments.Tournament](t, requestJSON(t, router, http.MethodGet, base+"/tournaments/"+otherWeekTwo.ID, token, nil, 200))
+	var inOtherGroup bool
+	for _, entry := range otherWeekTwo.Athletes {
+		if entry.ID == free.ID {
+			inOtherGroup = true
+			if entry.TeamID == nil || *entry.TeamID != otherTeamID {
+				t.Fatalf("wrong new team snapshot: %+v", entry)
+			}
+		}
+	}
+	if !inOtherGroup {
+		t.Fatal("transferred entrant missing from the new group")
+	}
 	added := addTeam("Late Team")
 	addAthlete("Late Member", added.ID)
 	addAthlete("Late Free", nil)
@@ -112,18 +182,16 @@ func TestPostgresLeagueEditLockAndCoach(t *testing.T) {
 	requestJSON(t, router, http.MethodPut, path+"/athletes/"+unassigned.ID, token, assign, 400)
 	assign["coachName"] = "Required Coach"
 	assign["groupId"] = l.Groups[1].ID
-	requestJSON(t, router, http.MethodPut, path+"/athletes/"+unassigned.ID, token, assign, 409)
+	requestJSON(t, router, http.MethodPut, path+"/athletes/"+unassigned.ID, token, assign, 200)
 	public := decode[map[string]any](t, requestJSON(t, router, http.MethodGet, "/api/v1/public/competitions/"+tour.ID, "", nil, 200))
 	labels := map[string]string{}
 	for _, raw := range public["athletes"].([]any) {
 		a := raw.(map[string]any)
 		labels[a["name"].(string)] = a["club"].(string)
 	}
-	if labels["Free"] != "Updated Coach" || labels["Member"] != "Team A" {
+	if labels["Free"] != "Coach Free" || labels["Member"] != "Team A" {
 		t.Fatalf("wrong affiliations: %v", labels)
 	}
-	m := tour.Matches[0]
-	requestJSON(t, router, http.MethodPost, tp+"/matches/"+m.ID+"/result", token, map[string]any{"winType": "WDR", "blueId": *m.Athlete1ID, "redId": *m.Athlete2ID, "winnerId": *m.Athlete1ID, "rounds": []any{}}, 200)
 	requestJSON(t, router, http.MethodDelete, tp+"/matches/"+m.ID+"/result", token, nil, 200)
 	l = decode[leagues.League](t, requestJSON(t, router, http.MethodGet, path, token, nil, 200))
 	if !l.StructureLocked {

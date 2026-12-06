@@ -555,7 +555,7 @@ func (s *Service) attachNewAthleteToLeagueTournaments(ctx context.Context, leagu
 			}
 		}
 		pid := profileID
-		_, addErr := ts.AddAthlete(ctx, tournamentID, tournaments.AddAthleteInput{ID: athleteID, ProfileID: &pid, Name: name, Club: club, Coach: coach, WeightCategory: weight, Ranking: entryRanking})
+		_, addErr := ts.AddAthlete(ctx, tournamentID, tournaments.AddAthleteInput{ID: athleteID, ProfileID: &pid, TeamID: teamID, Name: name, Club: club, Coach: coach, WeightCategory: weight, Ranking: entryRanking})
 		if errors.Is(addErr, tournaments.ErrAthleteLocked) {
 			continue
 		}
@@ -597,19 +597,8 @@ func (s *Service) UpdateAthlete(ctx context.Context, leagueID, athleteID string,
 	if in.TeamID == nil && strings.TrimSpace(in.CoachName) == "" {
 		return nil, fmt.Errorf("%w: نام مربی برای بازیکن آزاد الزامی است", ErrInvalid)
 	}
-	locked, lockErr := s.structureLocked(ctx, leagueID)
-	if lockErr != nil {
-		return nil, lockErr
-	}
-	if locked {
-		var unchanged bool
-		if err := s.db.QueryRow(ctx, `SELECT team_id IS NOT DISTINCT FROM $3::uuid AND (group_id IS NOT DISTINCT FROM $4::uuid OR (team_id IS NULL AND group_id IS NULL AND $4::uuid IS NOT NULL)) AND ranking IS NOT DISTINCT FROM $5::int AND active=$6 FROM league_athletes WHERE id=$1 AND league_id=$2`, athleteID, leagueID, in.TeamID, in.GroupID, in.Ranking, in.Active).Scan(&unchanged); err != nil {
-			return nil, err
-		}
-		if !unchanged {
-			return nil, ErrStructureLocked
-		}
-	}
+	// The league roster describes upcoming weeks. Completed weeks keep their own
+	// entrant snapshots and point ledger when a member changes team or weight.
 	var gender, age, club string
 	err := s.db.QueryRow(ctx, `SELECT gender,age_category FROM leagues WHERE id=$1 AND organization_id=$2`, leagueID, s.organizationID).Scan(&gender, &age)
 	if err != nil {
@@ -676,19 +665,24 @@ func (s *Service) SyncTournamentAthlete(ctx context.Context, leagueID, athleteID
 }
 
 func (s *Service) syncAthleteEntries(ctx context.Context, leagueID, athleteID, club, coach, weight string, ranking *int, skipTournament string) error {
-	rows, err := s.db.Query(ctx, `SELECT e.tournament_id::text,e.athlete_id::text FROM tournament_entries e JOIN tournaments t ON t.id=e.tournament_id WHERE t.league_id=$1 AND e.athlete_id=$2`, leagueID, athleteID)
+	var name, profileID string
+	var teamID, groupID *string
+	var active bool
+	if err := s.db.QueryRow(ctx, `SELECT a.name,la.profile_id::text,la.team_id::text,COALESCE(la.group_id,lt.group_id)::text,la.active FROM league_athletes la JOIN athletes a ON a.id=la.profile_id LEFT JOIN league_teams lt ON lt.id=la.team_id WHERE la.id=$1 AND la.league_id=$2`, athleteID, leagueID).Scan(&name, &profileID, &teamID, &groupID, &active); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(ctx, `SELECT t.id::text FROM tournaments t JOIN league_weeks w ON w.id=t.week_id JOIN league_stages st ON st.id=w.stage_id WHERE t.league_id=$1 AND NOT w.locked AND st.status<>'completed' ORDER BY w.position,t.id`, leagueID)
 	if err != nil {
 		return err
 	}
-	type entry struct{ tournamentID, athleteID string }
-	entries := []entry{}
+	ids := []string{}
 	for rows.Next() {
-		var e entry
-		if err = rows.Scan(&e.tournamentID, &e.athleteID); err != nil {
+		var id string
+		if err = rows.Scan(&id); err != nil {
 			rows.Close()
 			return err
 		}
-		entries = append(entries, e)
+		ids = append(ids, id)
 	}
 	err = rows.Err()
 	rows.Close()
@@ -696,25 +690,72 @@ func (s *Service) syncAthleteEntries(ctx context.Context, leagueID, athleteID, c
 		return err
 	}
 	ts := tournaments.NewTournamentService(tournaments.NewTournamentRepository(s.db, s.organizationID))
-	for _, e := range entries {
-		if e.tournamentID == skipTournament {
+	for _, id := range ids {
+		if id == skipTournament {
 			continue
 		}
-		t, getErr := ts.GetByID(ctx, e.tournamentID)
+		t, getErr := ts.GetByID(ctx, id)
 		if getErr != nil {
 			return getErr
 		}
+		// A started or published week is history, regardless of later roster edits.
+		var published bool
+		if err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM league_tournament_publications WHERE tournament_id=$1)`, id).Scan(&published); err != nil {
+			return err
+		}
+		if published {
+			continue
+		}
+		started := false
+		for _, m := range t.Matches {
+			if m.IsBye != nil && *m.IsBye {
+				continue
+			}
+			if m.Status != nil && *m.Status != tournaments.MatchStatusPending {
+				started = true
+				break
+			}
+		}
+		if started {
+			continue
+		}
+		belongs := active && (t.GroupID == nil || (groupID != nil && *t.GroupID == *groupID))
+		found := false
 		for _, a := range t.Athletes {
-			if a.ID == e.athleteID {
-				var name string
-				if err = s.db.QueryRow(ctx, `SELECT a.name FROM league_athletes la JOIN athletes a ON a.id=la.profile_id WHERE la.id=$1`, athleteID).Scan(&name); err != nil {
+			if a.ID == athleteID {
+				found = true
+				if !belongs {
+					if err = ts.RemoveAthlete(ctx, id, athleteID); err != nil {
+						return err
+					}
+					break
+				}
+				_, err = ts.UpdateAthlete(ctx, id, athleteID, tournaments.UpdateAthleteInput{Name: name, Club: club, Coach: coach, WeightCategory: weight, Ranking: ranking})
+				if err != nil {
 					return err
 				}
-				_, err = ts.UpdateAthlete(ctx, e.tournamentID, e.athleteID, tournaments.UpdateAthleteInput{Name: name, Club: club, Coach: coach, WeightCategory: weight, Ranking: ranking})
+				_, err = s.db.Exec(ctx, `UPDATE tournament_entries SET data=jsonb_set(data,'{teamId}',COALESCE(to_jsonb($3::text),'null'::jsonb)) WHERE tournament_id=$1 AND athlete_id=$2`, id, athleteID, teamID)
 				if err != nil {
 					return err
 				}
 				break
+			}
+		}
+		if !found && belongs && acceptsLateLeagueAthlete(t, weight) {
+			entryRanking := ranking
+			previous, seedErr := s.previousWeekSeeds(ctx, t)
+			if seedErr != nil {
+				return seedErr
+			}
+			if ranks, ok := previous[weight]; ok {
+				entryRanking = nil
+				if rank, ok := ranks[profileID]; ok {
+					entryRanking = &rank
+				}
+			}
+			_, err = ts.AddAthlete(ctx, id, tournaments.AddAthleteInput{ID: athleteID, ProfileID: &profileID, TeamID: teamID, Name: name, Club: club, Coach: coach, WeightCategory: weight, Ranking: entryRanking})
+			if err != nil {
+				return err
 			}
 		}
 	}
@@ -774,18 +815,19 @@ func (s *Service) SyncRoster(ctx context.Context, leagueID, tournamentID string)
 			return nil, ErrRosterLocked
 		}
 	}
-	rows, err := s.db.Query(ctx, `SELECT la.id::text,la.profile_id::text,a.name,la.club_name,la.coach_name,la.weight_category,la.ranking FROM league_athletes la JOIN athletes a ON a.id=la.profile_id LEFT JOIN league_teams lt ON lt.id=la.team_id WHERE la.league_id=$1 AND la.active AND (la.group_id=$2 OR (la.group_id IS NULL AND lt.group_id=$2) OR $2::uuid IS NULL) ORDER BY a.name`, leagueID, t.GroupID)
+	rows, err := s.db.Query(ctx, `SELECT la.id::text,la.profile_id::text,a.name,la.club_name,la.coach_name,la.weight_category,la.ranking,la.team_id::text FROM league_athletes la JOIN athletes a ON a.id=la.profile_id LEFT JOIN league_teams lt ON lt.id=la.team_id WHERE la.league_id=$1 AND la.active AND (la.group_id=$2 OR (la.group_id IS NULL AND lt.group_id=$2) OR $2::uuid IS NULL) ORDER BY a.name`, leagueID, t.GroupID)
 	if err != nil {
 		return nil, err
 	}
 	type seed struct {
 		id, profile, name, club, coach, weight string
 		ranking                                *int
+		teamID                                 *string
 	}
 	seeds := []seed{}
 	for rows.Next() {
 		var x seed
-		if err = rows.Scan(&x.id, &x.profile, &x.name, &x.club, &x.coach, &x.weight, &x.ranking); err != nil {
+		if err = rows.Scan(&x.id, &x.profile, &x.name, &x.club, &x.coach, &x.weight, &x.ranking, &x.teamID); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -814,13 +856,13 @@ func (s *Service) SyncRoster(ctx context.Context, leagueID, tournamentID string)
 	for _, x := range seeds {
 		if old, ok := existing[x.profile]; ok {
 			// Refresh already-created, unlocked weeks as well as new snapshots.
-			if _, err = s.db.Exec(ctx, `UPDATE tournament_entries SET data=jsonb_set(jsonb_set(jsonb_set(data,'{ranking}',COALESCE(to_jsonb($3::int),'null'::jsonb)),'{coach}',to_jsonb($4::text)),'{club}',to_jsonb($5::text)) WHERE tournament_id=$1 AND athlete_id=$2`, t.ID, old.ID, x.ranking, x.coach, x.club); err != nil {
+			if _, err = s.db.Exec(ctx, `UPDATE tournament_entries SET data=jsonb_set(jsonb_set(jsonb_set(jsonb_set(data,'{ranking}',COALESCE(to_jsonb($3::int),'null'::jsonb)),'{coach}',to_jsonb($4::text)),'{club}',to_jsonb($5::text)),'{teamId}',COALESCE(to_jsonb($6::text),'null'::jsonb)) WHERE tournament_id=$1 AND athlete_id=$2`, t.ID, old.ID, x.ranking, x.coach, x.club, x.teamID); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		pid := x.profile
-		created, addErr := ts.AddAthlete(ctx, t.ID, tournaments.AddAthleteInput{ID: x.id, ProfileID: &pid, Name: x.name, Club: x.club, Coach: x.coach, WeightCategory: x.weight, Ranking: x.ranking})
+		created, addErr := ts.AddAthlete(ctx, t.ID, tournaments.AddAthleteInput{ID: x.id, ProfileID: &pid, TeamID: x.teamID, Name: x.name, Club: x.club, Coach: x.coach, WeightCategory: x.weight, Ranking: x.ranking})
 		if addErr != nil {
 			return nil, addErr
 		}
@@ -860,18 +902,27 @@ func (s *Service) AddMissingAthletes(ctx context.Context, leagueID, tournamentID
 	if t.LeagueID == nil || *t.LeagueID != leagueID || t.WeekID == nil {
 		return 0, ErrNotFound
 	}
-	rows, err := s.db.Query(ctx, `SELECT la.id::text,la.profile_id::text,a.name,la.club_name,la.coach_name,la.weight_category,la.ranking FROM league_athletes la JOIN athletes a ON a.id=la.profile_id LEFT JOIN league_teams lt ON lt.id=la.team_id WHERE la.league_id=$1 AND la.active AND (la.group_id=$2 OR (la.group_id IS NULL AND lt.group_id=$2) OR $2::uuid IS NULL) ORDER BY a.name`, leagueID, t.GroupID)
+	var weekLocked bool
+	var stageStatus string
+	if err = s.db.QueryRow(ctx, `SELECT w.locked,st.status FROM league_weeks w JOIN league_stages st ON st.id=w.stage_id WHERE w.id=$1 AND w.league_id=$2`, *t.WeekID, leagueID).Scan(&weekLocked, &stageStatus); err != nil {
+		return 0, err
+	}
+	if weekLocked || stageStatus == "completed" {
+		return 0, nil
+	}
+	rows, err := s.db.Query(ctx, `SELECT la.id::text,la.profile_id::text,a.name,la.club_name,la.coach_name,la.weight_category,la.ranking,la.team_id::text FROM league_athletes la JOIN athletes a ON a.id=la.profile_id LEFT JOIN league_teams lt ON lt.id=la.team_id WHERE la.league_id=$1 AND la.active AND (la.group_id=$2 OR (la.group_id IS NULL AND lt.group_id=$2) OR $2::uuid IS NULL) ORDER BY a.name`, leagueID, t.GroupID)
 	if err != nil {
 		return 0, err
 	}
 	type seed struct {
 		id, profile, name, club, coach, weight string
 		ranking                                *int
+		teamID                                 *string
 	}
 	var seeds []seed
 	for rows.Next() {
 		var x seed
-		if err := rows.Scan(&x.id, &x.profile, &x.name, &x.club, &x.coach, &x.weight, &x.ranking); err != nil {
+		if err := rows.Scan(&x.id, &x.profile, &x.name, &x.club, &x.coach, &x.weight, &x.ranking, &x.teamID); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -906,6 +957,9 @@ func (s *Service) AddMissingAthletes(ctx context.Context, leagueID, tournamentID
 		if existingIDs[x.id] || existingProfiles[x.profile] {
 			continue
 		}
+		if !acceptsLateLeagueAthlete(t, x.weight) {
+			continue
+		}
 		if ranks, ok := previous[x.weight]; ok {
 			x.ranking = nil
 			if rank, found := ranks[x.profile]; found {
@@ -916,7 +970,7 @@ func (s *Service) AddMissingAthletes(ctx context.Context, leagueID, tournamentID
 			x.ranking = nil
 		}
 		pid := x.profile
-		if _, err := ts.AddAthlete(ctx, t.ID, tournaments.AddAthleteInput{ID: x.id, ProfileID: &pid, Name: x.name, Club: x.club, Coach: x.coach, WeightCategory: x.weight, Ranking: x.ranking}); err != nil {
+		if _, err := ts.AddAthlete(ctx, t.ID, tournaments.AddAthleteInput{ID: x.id, ProfileID: &pid, TeamID: x.teamID, Name: x.name, Club: x.club, Coach: x.coach, WeightCategory: x.weight, Ranking: x.ranking}); err != nil {
 			return 0, err
 		}
 		if x.ranking != nil {
@@ -952,21 +1006,9 @@ func (s *Service) Publish(ctx context.Context, leagueID, tournamentID string) (*
 		return nil, err
 	}
 	teams := map[string]*string{}
-	rows, err := s.db.Query(ctx, `SELECT la.id::text,la.profile_id::text,la.team_id::text FROM league_athletes la WHERE la.league_id=$1`, leagueID)
-	if err != nil {
-		return nil, err
+	for _, a := range t.Athletes {
+		teams[a.ID] = a.TeamID
 	}
-	for rows.Next() {
-		var id, profileID string
-		var team *string
-		if err = rows.Scan(&id, &profileID, &team); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		teams[id] = team
-		teams[profileID] = team
-	}
-	rows.Close()
 	events, err := ScoreTournament(t, settings.Scoring, teams)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrIncomplete, err)
@@ -1049,9 +1091,9 @@ func (s *Service) Standings(ctx context.Context, leagueID string, stageID *strin
 	// Keep each tournament's best medal per team and weight, including its points.
 	// Individual ledgers and non-medal points remain unchanged.
 	rows, err = s.db.Query(ctx, `WITH resolved_events AS (
-		SELECT e.*,COALESCE(e.team_id,la.team_id) AS resolved_team_id
+		SELECT e.*,COALESCE(e.team_id,NULLIF(te.data->>'teamId','')::uuid) AS resolved_team_id
 		FROM league_point_events e
-		LEFT JOIN league_athletes la ON la.league_id=e.league_id AND la.profile_id=e.profile_id
+		LEFT JOIN tournament_entries te ON te.tournament_id=e.tournament_id AND te.athlete_id=e.tournament_entry_id
 		WHERE e.league_id=$1 AND ($2::uuid IS NULL OR e.stage_id=$2)
 	), ranked_events AS (
 		SELECT *, row_number() OVER (
