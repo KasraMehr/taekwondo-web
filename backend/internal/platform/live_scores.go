@@ -71,7 +71,7 @@ func (a *API) saveLiveScore(r *Request, in liveScore) (any, error) {
 func (a *API) publicLiveScores(r *Request) (any, error) {
 	tid := r.C.Param("tournament")
 	var exists bool
-	if err := r.Tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM tournaments WHERE id=$1)`, tid).Scan(&exists); err != nil {
+	if err := r.Tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM tournaments WHERE id=$1 AND (event_date=(now() AT TIME ZONE 'Asia/Tehran')::date OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(settings->'schedule'->'days','[]'::jsonb)) d WHERE d->>'date'=((now() AT TIME ZONE 'Asia/Tehran')::date)::text)))`, tid).Scan(&exists); err != nil {
 		return nil, err
 	}
 	if !exists {

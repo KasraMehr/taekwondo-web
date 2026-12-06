@@ -88,6 +88,9 @@ func (a *API) publicCompetition(r *Request) (any, error) {
 	if activeDay == 0 && t.Date.Format("2006-01-02") == today {
 		activeDay = 1
 	}
+	if activeDay == 0 {
+		return nil, notFound()
+	}
 	responseDate := t.Date.Format("2006-01-02")
 	if activeDay > 0 {
 		responseDate = today
