@@ -176,7 +176,7 @@
                 'from-orange-50 to-white border-orange-200': e.bgClass === 'bronze',
               }"
           >
-            <span class="text-lg leading-none">{{ e.medal }}</span>
+            <span class="text-lg leading-none">{{ e.medal }}<small v-if="e.rank" class="mr-1 text-xs font-bold">{{ e.rank }}</small></span>
             <div class="min-w-0">
               <div class="text-[12.5px] font-bold text-slate-800 whitespace-nowrap">{{ e.name }}</div>
               <div v-if="e.club" class="text-[10.5px] text-slate-400">{{ e.club }}</div>
@@ -271,7 +271,20 @@ async function openMatch(m: any) {
         Object.assign(m,started)
       }
       activeMatchId.value=m.id
-    }catch(e:any){alert(e.message||'شروع ثبت امتیاز ناموفق بود')}
+    }catch(e:any){
+      const message = String(e?.message ?? '')
+      if (message.includes('match is locked') || message.includes('athlete is locked')) {
+        try {
+          await store.refreshFromServer(store.currentTournament!.id)
+          const current = allMatches.value.find(item => item.id === m.id)
+          const occupied = current && ongoingMatches.value.find(item => item.id !== current.id && item.court === current.court && (item.day ?? 1) === (current.day ?? 1))
+          courtsExpanded.value = true
+          alert(occupied
+            ? `زمین ${courtLabel(current!.court)} در اختیار بازی ${matchLabel(occupied)} است. از پنل زمین‌ها همان بازی را باز کنید و ابتدا نتیجه‌اش را ثبت کنید.`
+            : 'این بازی یا یکی از ورزشکارانش هم‌اکنون در حال ثبت نتیجه است. وضعیت بازی‌ها به‌روز شد؛ لطفاً دوباره بررسی کنید.')
+        } catch { alert('وضعیت بازی تغییر کرده است. اتصال را بررسی و صفحه را تازه‌سازی کنید.') }
+      } else alert(message || 'شروع ثبت امتیاز ناموفق بود')
+    }
     finally{openingMatch.value=false}
   }
 }
@@ -400,17 +413,18 @@ const brackets = computed(() => {
       const gold = am.get(fm.winnerId)
       const silverId = fm.athlete1Id === fm.winnerId ? fm.athlete2Id : fm.athlete1Id
       const silver = silverId ? am.get(silverId) : null
-      if (gold) standings.push({ key: 'g' + gold.id, medal: '🥇', name: gold.name, club: gold.club || ((props.publicTournament?.leagueId ?? store.currentTournament?.leagueId) ? gold.coach : '') || '', bgClass: 'gold' })
-      if (silver) standings.push({ key: 's' + silver.id, medal: '🥈', name: silver.name, club: silver.club || ((props.publicTournament?.leagueId ?? store.currentTournament?.leagueId) ? silver.coach : '') || '', bgClass: 'silver' })
+      if (gold) standings.push({ key: 'g' + gold.id, rank: 1, medal: '🥇', name: gold.name, club: gold.club || ((props.publicTournament?.leagueId ?? store.currentTournament?.leagueId) ? gold.coach : '') || '', bgClass: 'gold' })
+      if (silver) standings.push({ key: 's' + silver.id, rank: 2, medal: '🥈', name: silver.name, club: silver.club || ((props.publicTournament?.leagueId ?? store.currentTournament?.leagueId) ? silver.coach : '') || '', bgClass: 'silver' })
     }
-    if (semiRound !== undefined) {
+    if (semiRound !== undefined && fm?.winnerId) {
       for (const semi of byRound.get(semiRound) ?? []) {
         if (!semi.winnerId) continue
         const loserId = semi.athlete1Id === semi.winnerId ? semi.athlete2Id : semi.athlete1Id
         const bronze = loserId ? am.get(loserId) : null
-        if (bronze) standings.push({ key: 'b' + bronze.id, medal: '🥉', name: bronze.name, club: bronze.club || ((props.publicTournament?.leagueId ?? store.currentTournament?.leagueId) ? bronze.coach : '') || '', bgClass: 'bronze' })
+        if (bronze) standings.push({ key: 'b' + bronze.id, rank: fm?.winnerId === semi.winnerId ? 3 : 4, medal: '🥉', name: bronze.name, club: bronze.club || ((props.publicTournament?.leagueId ?? store.currentTournament?.leagueId) ? bronze.coach : '') || '', bgClass: 'bronze' })
       }
     }
+    standings.sort((a, b) => a.rank - b.rank)
 
     // تعداد شرکت‌کننده‌های واقعی
     const ids = new Set<string>()

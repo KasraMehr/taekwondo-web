@@ -61,11 +61,29 @@ func TestScoreTournamentUsesBracketGraphAndProducesStableKeys(t *testing.T) {
 	if seen["medal:-54:gold"].EntryID != "a" || seen["medal:-54:silver"].EntryID != "c" {
 		t.Fatalf("wrong final medals: %#v", seen)
 	}
-	if seen["medal:-54:bronze:s1"].EntryID != "b" || seen["medal:-54:bronze:s2"].EntryID != "d" {
-		t.Fatalf("wrong bronze medals: %#v", seen)
+	if seen["medal:-54:bronze:s1:third"].EntryID != "b" || seen["medal:-54:bronze:s2:fourth"].EntryID != "d" {
+		t.Fatalf("wrong third and fourth places: %#v", seen)
+	}
+	if seen["medal:-54:bronze:s1:third"].Points != DefaultScoring().Bronze || seen["medal:-54:bronze:s2:fourth"].Points != DefaultScoring().Bronze {
+		t.Fatalf("both places must receive bronze points: %#v", seen)
 	}
 	if seen["match:s1:winner"].RoundDiff != 2 || seen["match:s1:loser"].RoundDiff != -2 {
 		t.Fatal("round statistics were not derived")
+	}
+	// The semifinal losers exchange third and fourth when the other finalist wins.
+	matches[2].WinnerID = ptr("c")
+	reversed, err := ScoreTournament(&tournaments.Tournament{Athletes: entries, Matches: matches}, DefaultScoring(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reversedPlaces := map[string]string{}
+	for _, event := range reversed {
+		if event.EventType == "bronze" {
+			reversedPlaces[event.EntryID] = event.EventKey
+		}
+	}
+	if reversedPlaces["b"] != "medal:-54:bronze:s1:fourth" || reversedPlaces["d"] != "medal:-54:bronze:s2:third" {
+		t.Fatalf("third place did not follow the champion: %#v", reversedPlaces)
 	}
 }
 

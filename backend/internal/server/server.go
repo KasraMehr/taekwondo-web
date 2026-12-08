@@ -61,7 +61,7 @@ func NewServer() *http.Server {
 	if n, err := strconv.Atoi(os.Getenv("PORT")); err == nil && n > 0 && n <= 65535 {
 		port = n
 	}
-	server := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: NewRouter(pool), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	server := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: NewRouter(pool), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: time.Minute}
 	server.RegisterOnShutdown(pool.Close)
 	return server
 }

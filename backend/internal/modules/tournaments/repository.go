@@ -211,12 +211,20 @@ func (r *tournamentRepository) Update(ctx context.Context, t *Tournament) error 
 func (r *tournamentRepository) saveChildren(ctx context.Context, t *Tournament) error {
 	// Parent lock serializes replacement and result propagation across all instances.
 	ids := []string{}
+	batch := &pgx.Batch{}
 	for _, a := range t.Athletes {
 		ids = append(ids, a.ID)
-		_, err := r.db.Exec(ctx, `INSERT INTO tournament_entries(tournament_id,athlete_id,data,profile_id) VALUES($1,$2,$3,$4) ON CONFLICT(tournament_id,athlete_id) DO UPDATE SET data=excluded.data,profile_id=excluded.profile_id`, t.ID, a.ID, a, a.ProfileID)
-		if err != nil {
+		batch.Queue(`INSERT INTO tournament_entries(tournament_id,athlete_id,data,profile_id) VALUES($1,$2,$3,$4) ON CONFLICT(tournament_id,athlete_id) DO UPDATE SET data=excluded.data,profile_id=excluded.profile_id`, t.ID, a.ID, a, a.ProfileID)
+	}
+	results := r.db.SendBatch(ctx, batch)
+	for range t.Athletes {
+		if _, err := results.Exec(); err != nil {
+			_ = results.Close()
 			return err
 		}
+	}
+	if err := results.Close(); err != nil {
+		return err
 	}
 	if _, err := r.db.Exec(ctx, `DELETE FROM tournament_entries WHERE tournament_id=$1 AND NOT(athlete_id=ANY($2::uuid[]))`, t.ID, ids); err != nil {
 		return err

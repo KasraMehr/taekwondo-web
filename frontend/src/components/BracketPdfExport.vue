@@ -272,7 +272,7 @@
                     </div>
                   </div>
 
-                  <!-- رده‌بندی نهایی؛ رتبه ۲ و دو نفر سوم مشترک -->
+                  <!-- رده‌بندی نهایی؛ دو برنز با رتبه‌های سوم و چهارم -->
                   <div
                       v-if="page.podium.length > 1"
                       class="podium-card"
@@ -777,7 +777,7 @@ function countAthletes(matches: MatchLike[]): number {
   return ids.size
 }
 
-/** رتبه ۱ تا ۴؛ در تکواندو دو بازنده نیمه‌نهایی هر دو سوم مشترک هستند */
+/** هر دو بازندهٔ نیمه‌نهایی برنز دارند؛ بازندهٔ قهرمان سوم است. */
 function buildPodium(
     matches: MatchLike[],
     totalRounds: number
@@ -833,13 +833,13 @@ function buildPodium(
     const bronze = athleteInfo(loserId)
 
     rows.push({
-      rank: 3,
+      rank: semi.winnerId === goldId ? 3 : 4,
       name: bronze.name,
       club: bronze.club,
     })
   }
 
-  return rows
+  return rows.sort((a, b) => a.rank - b.rank)
 }
 
 const pages = computed<BracketPage[]>(() => {
