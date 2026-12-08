@@ -5,14 +5,19 @@ import { useTournamentStore } from '../stores/tournament'
 import type { Match, Tournament } from '../types'
 import { webApi } from '../webApi'
 import { suggestHoguCourts } from '../utils/hoguCourtSuggestion'
+import { categoryDay, hasSecondDay, matchDay } from '../utils/tournamentDays'
 
 const store = useTournamentStore()
+const props = defineProps<{ day?: number }>()
 const t = computed(() => store.currentTournament)
-const matches = computed(() => t.value?.matches ?? [])
+const twoDays = computed(() => hasSecondDay(t.value))
+const numberingDay = computed(() => props.day ?? 1)
+const matches = computed(() => (t.value?.matches ?? []).filter(match => !twoDays.value || matchDay(t.value, match) === numberingDay.value))
 
 const activeTab = ref<'categories' | 'schedule' | 'bracket'>('categories')
 const sortMode = ref<'weight' | 'count'>('weight')
 const numberingPreview = ref<any | null>(null)
+watch(() => props.day, () => { numberingPreview.value = null; aiWizardOpen.value = false; numberingError.value = ''; numberingMessage.value = '' })
 const numberingBusy = ref(false)
 const numberingError = ref('')
 const numberingMessage = ref('')
@@ -29,11 +34,6 @@ const aiCourtsSuggested = ref(false)
 const aiSuggestedInventory = ref('')
 const aiOptions = ref({matchMinutes: 5, restMinutes: 10, startAt: 1, limitHogu: false, hoguPairs: {'1': 0, '2': 0, '3': 0, '4': 0} as Record<string, number>})
 const numberableDays = computed<number[]>(() => numberingReadiness.value?.numberableDays ?? [])
-const selectedNumberingDay = ref<number | null>(null)
-watch(numberableDays, days => {
-  if (!days.includes(selectedNumberingDay.value ?? -1)) selectedNumberingDay.value = days[0] ?? null
-})
-const numberingDay = computed(() => selectedNumberingDay.value ?? numberableDays.value[0] ?? null)
 const numberingPath = (suffix: string) => `/tournaments/${t.value!.id}/numbering${suffix}?day=${numberingDay.value}`
 const numberableMatches = computed(() => {
   return matches.value.filter(match => (match.day ?? 1) === numberingDay.value)
@@ -143,7 +143,7 @@ async function previewAiNumbering() {
   try {
     const readiness = await webApi().call<any>(`/tournaments/${t.value.id}/draw-readiness`)
     numberingReadiness.value = readiness
-    if (!readiness.numberableDays?.length) throw new Error('هیچ روز آماده‌ای برای شماره‌گذاری وجود ندارد.')
+    if (!readiness.numberableDays?.includes(numberingDay.value)) throw new Error('ابتدا وزن‌کشی و قرعهٔ همین روز را کامل کنید.')
     numberingPreview.value = await webApi().call(numberingPath('/ai/preview'), 'POST', {courts: selectedAiCourts.value, options: aiOptions.value}, {revision: t.value.revision})
     aiStage.value = 4
   } catch (error: any) {
@@ -209,11 +209,11 @@ async function previewNumbering() {
   try {
     const readiness = await webApi().call<any>(`/tournaments/${t.value.id}/draw-readiness`)
     numberingReadiness.value = readiness
-    if (!readiness.numberableDays?.length) {
+    if (!readiness.numberableDays?.includes(numberingDay.value)) {
       const pending = [...(readiness.pendingWeighIns ?? []), ...(readiness.undrawnCategories ?? [])]
       numberingError.value = pending.length
           ? `وزن‌کشی یا قرعهٔ این وزن‌ها کامل نیست: ${pending.join('، ')}`
-          : 'ابتدا وزن‌کشی و قرعهٔ همهٔ وزن‌ها را کامل کنید.'
+          : 'ابتدا وزن‌کشی و قرعهٔ همین روز را کامل کنید.'
       return
     }
     numberingPreview.value = await webApi().call(numberingPath('/preview'), 'POST')
@@ -347,7 +347,7 @@ const categories = computed(() => {
   if (!t.value) return []
   const assignment = t.value.courtAssignment ?? {}
   const rows = Object.entries(
-      t.value.athletes.reduce<Record<string, number>>((acc, a) => {
+      t.value.athletes.filter(a => !twoDays.value || categoryDay(t.value, a.weightCategory) === numberingDay.value).reduce<Record<string, number>>((acc, a) => {
         acc[a.weightCategory] = (acc[a.weightCategory] ?? 0) + 1
         return acc
       }, {})
@@ -539,7 +539,7 @@ async function doTextSwap() {
             <h2 class="text-2xl font-black leading-tight sm:text-3xl">برنامهٔ مسابقه را با هم می‌چینیم</h2>
             <p class="mt-3 text-sm leading-7 text-sky-100">تعداد هوگوها را وارد کنید؛ زمین هر وزن را پیشنهاد می‌دهیم و پیش از ثبت، همهٔ شماره‌ها و حریف‌ها را می‌بینید.</p>
           </div>
-          <button v-if="!aiWizardOpen" :disabled="numberingBusy||rebalanceBusy||scheduleBusy||hasManualPositions||!numberableDays.length" class="group inline-flex min-h-12 items-center gap-3 rounded-2xl bg-gradient-to-l from-cyan-400 to-sky-300 px-6 py-3 text-sm font-black text-slate-950 shadow-lg shadow-cyan-950/20 transition hover:-translate-y-0.5 hover:from-cyan-300 hover:to-white disabled:cursor-not-allowed disabled:opacity-50" @click="startAvailableNumbering"><span>شروع شماره‌گذاری هوشمند</span><span class="text-lg transition group-hover:-translate-x-1">←</span></button>
+          <button v-if="!aiWizardOpen" :disabled="numberingBusy||rebalanceBusy||scheduleBusy||hasManualPositions||!numberableDays.includes(numberingDay)" class="group inline-flex min-h-12 items-center gap-3 rounded-2xl bg-gradient-to-l from-cyan-400 to-sky-300 px-6 py-3 text-sm font-black text-slate-950 shadow-lg shadow-cyan-950/20 transition hover:-translate-y-0.5 hover:from-cyan-300 hover:to-white disabled:cursor-not-allowed disabled:opacity-50" @click="startAvailableNumbering"><span>شروع شماره‌گذاری هوشمند</span><span class="text-lg transition group-hover:-translate-x-1">←</span></button>
         </div>
         <div v-if="!aiWizardOpen" class="relative mt-6 flex flex-wrap gap-2 text-xs font-bold text-sky-100">
           <span class="rounded-full border border-white/20 bg-white/10 px-3 py-1.5">{{playableWeights.length}} وزن</span>
@@ -547,14 +547,11 @@ async function doTextSwap() {
           <span class="rounded-full border border-white/20 bg-white/10 px-3 py-1.5">{{t?.courts??0}} زمین</span>
         </div>
         <p v-if="hasManualPositions" class="relative mt-4 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-bold text-amber-100">برای حفظ چیدمان دستی روز {{ numberingDay }}، از «پیش‌نمایش شماره‌گذاری» در تب زمان‌بندی استفاده کنید.</p>
-        <div v-if="numberableDays.length" class="relative mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-300/30 bg-emerald-400/10 px-4 py-2 text-xs font-bold text-emerald-100">
-          <label for="numbering-day">روز شماره‌گذاری:</label>
-          <select id="numbering-day" v-model.number="selectedNumberingDay" class="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm font-bold text-slate-900">
-            <option v-for="day in numberableDays" :key="day" :value="day">روز {{ day }}</option>
-          </select>
+        <div v-if="numberableDays.includes(numberingDay)" class="relative mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-300/30 bg-emerald-400/10 px-4 py-2 text-xs font-bold text-emerald-100">
+          <strong>روز {{ numberingDay }} آمادهٔ شماره‌گذاری است.</strong>
           <span>فقط بازی‌های روز {{ numberingDay }} شماره‌گذاری می‌شوند؛ بازی‌های روزهای دیگر تغییری نمی‌کنند.</span>
         </div>
-        <p v-else class="relative mt-4 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-bold text-amber-100">برای شماره‌گذاری، وزن‌کشی و قرعهٔ حداقل یک روز را کامل کنید.</p>
+        <p v-else class="relative mt-4 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-bold text-amber-100">برای شماره‌گذاری روز {{ numberingDay }}، وزن‌کشی و قرعهٔ همان روز را کامل کنید.</p>
       </div>
       <div v-if="aiWizardOpen" class="min-h-[38rem] bg-gradient-to-b from-sky-50/80 via-white to-slate-50 p-4 sm:p-7">
         <div class="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm sm:gap-2 sm:p-3">
@@ -834,8 +831,8 @@ async function doTextSwap() {
 
       <div class="flex flex-wrap items-center gap-3 rounded-xl border border-indigo-100 bg-indigo-50 p-4">
         <div class="min-w-0 flex-1"><div class="text-sm font-bold text-indigo-950">تخصیص زمین و شماره‌گذاری</div><div class="mt-1 text-xs text-indigo-700">برنامهٔ زمین‌ها با احتساب استراحت بین دورها ساخته می‌شود. ترتیب دستی حفظ می‌شود؛ برای ساخت از صفر از «توزیع مجدد بازی‌ها» استفاده کنید. برای شماره‌های A1 و B1، محدودهٔ شماره‌گذاری را در تنظیمات روی «هر زمین در هر روز» بگذارید.</div></div>
-        <button :disabled="numberingBusy||rebalanceBusy||scheduleBusy||!numberingReadiness?.numberableDays?.length" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" @click="applyNumbering">{{numberingBusy?'در حال ثبت…':'شماره‌گذاری و ذخیره'}}</button>
-        <button :disabled="numberingBusy||!numberingReadiness?.numberableDays?.length" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" @click="previewNumbering">{{numberingBusy?'در حال آماده‌سازی…':numberingReadiness?.numberableDays?.length?'پیش‌نمایش شماره‌گذاری':'پس از تکمیل قرعهٔ روز'}}</button>
+        <button :disabled="numberingBusy||rebalanceBusy||scheduleBusy||!numberableDays.includes(numberingDay)" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" @click="applyNumbering">{{numberingBusy?'در حال ثبت…':'شماره‌گذاری و ذخیره'}}</button>
+        <button :disabled="numberingBusy||!numberableDays.includes(numberingDay)" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" @click="previewNumbering">{{numberingBusy?'در حال آماده‌سازی…':numberableDays.includes(numberingDay)?'پیش‌نمایش شماره‌گذاری':'پس از تکمیل قرعهٔ روز'}}</button>
         <p v-if="numberingMessage" role="status" class="w-full rounded-lg bg-emerald-100 px-3 py-2 text-xs text-emerald-800">{{numberingMessage}}</p>
         <p v-if="numberingError" class="w-full rounded-lg bg-rose-100 px-3 py-2 text-xs text-rose-800">{{numberingError}}</p>
       </div>

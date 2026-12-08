@@ -214,8 +214,9 @@ import MatchResultModal from './MatchResultModal.vue'
 import MatchResultDetails from './MatchResultDetails.vue'
 import { webApi } from '../webApi'
 import type { Athlete, Match } from '../types'
+import { hasSecondDay, matchDay } from '../utils/tournamentDays'
 
-const props = defineProps<{ publicTournament?: { athletes: Athlete[]; matches: Match[]; leagueId?: string | null } }>()
+const props = defineProps<{ publicTournament?: { athletes: Athlete[]; matches: Match[]; leagueId?: string | null }; day?: number }>()
 
 const activeMatch = computed(() =>
     activeMatchId.value
@@ -308,7 +309,11 @@ const EXTRA = 48
 const MIN_ZOOM = 0.32
 const PRINT_W = 1010 // A4 landscape @96dpi با حاشیه ۱۰mm
 
-const allMatches = computed(() => props.publicTournament?.matches ?? store.currentTournament?.matches ?? [])
+const allMatches = computed(() => {
+  if (props.publicTournament) return props.publicTournament.matches
+  const tournament = store.currentTournament
+  return (tournament?.matches ?? []).filter(match => !hasSecondDay(tournament) || matchDay(tournament, match) === (props.day ?? 1))
+})
 const athletes = computed(() => props.publicTournament?.athletes ?? store.currentTournament?.athletes ?? [])
 const hasMatches = computed(() => allMatches.value.length > 0)
 const selectedCategory = ref<string | null>(null)

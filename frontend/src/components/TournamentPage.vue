@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onUnmounted } from "vue";
+import { computed, ref, onUnmounted, watch } from "vue";
 
 import { useUiStore } from "../stores/ui";
 import type { TournamentTab } from "../stores/ui";
@@ -15,6 +15,7 @@ import BracketPdfExport from "./BracketPdfExport.vue";
 import { GENDER_LABELS } from "../data/categories";
 import WeighInView from "./WeighInView.vue";
 import TournamentSettings from "./TournamentSettings.vue";
+import { categoryDay, hasSecondDay, matchDay } from "../utils/tournamentDays";
 
 const ui = useUiStore();
 const store = useTournamentStore();
@@ -33,8 +34,14 @@ const tabs: TournamentTabItem[] = [
   { key: "standings", label: "رده‌بندی" },
   { key: "export", label: "جداول نهایی" },
 ];
-const matchCount=computed(()=>store.currentTournament?.matches?.length??0)
-const completedCount=computed(()=>store.currentTournament?.matches?.filter((m:any)=>m.winnerId||m.status==='completed').length??0)
+const selectedDay = ref(1);
+watch(() => store.currentTournamentId, () => { selectedDay.value = 1 });
+const twoDays = computed(() => hasSecondDay(store.currentTournament));
+watch(twoDays, enabled => { if (!enabled) selectedDay.value = 1 });
+const dayMatches = computed(() => (store.currentTournament?.matches ?? []).filter(m => !twoDays.value || matchDay(store.currentTournament, m) === selectedDay.value));
+const dayAthletes = computed(() => (store.currentTournament?.athletes ?? []).filter(a => !twoDays.value || categoryDay(store.currentTournament, a.weightCategory) === selectedDay.value));
+const matchCount = computed(() => dayMatches.value.filter(m => !m.isBye).length);
+const completedCount = computed(() => dayMatches.value.filter(m => !m.isBye && (m.winnerId || m.status === 'completed')).length);
 
 // ─────────────── تشخیص تورنمنت لیگی ───────────────
 const isLeagueTournament = computed(() => {
@@ -195,10 +202,10 @@ async function onImportExcel(e: Event) {
               <span
                   class="inline-flex items-center rounded-lg border border-blue-400/20 bg-blue-400/10 px-2.5 py-1 text-xs font-medium text-blue-200"
               >
-                {{ store.currentTournament?.athletes?.length ?? 0 }} ورزشکار
+                {{ dayAthletes.length }} ورزشکار
               </span>
             </div>
-            <div class="mt-5 grid max-w-lg grid-cols-3 gap-2"><div class="rounded-xl border border-white/10 bg-white/[.05] p-3"><div class="text-xl font-black">{{store.currentTournament?.athletes?.length??0}}</div><div class="text-[10px] text-slate-400">ورزشکار</div></div><div class="rounded-xl border border-white/10 bg-white/[.05] p-3"><div class="text-xl font-black text-blue-300">{{matchCount}}</div><div class="text-[10px] text-slate-400">کل بازی‌ها</div></div><div class="rounded-xl border border-white/10 bg-white/[.05] p-3"><div class="text-xl font-black text-emerald-300">{{completedCount}}</div><div class="text-[10px] text-slate-400">نتیجه ثبت‌شده</div></div></div>
+            <div class="mt-5 grid max-w-lg grid-cols-3 gap-2"><div class="rounded-xl border border-white/10 bg-white/[.05] p-3"><div class="text-xl font-black">{{dayAthletes.length}}</div><div class="text-[10px] text-slate-400">ورزشکار {{ twoDays ? `روز ${selectedDay === 1 ? 'اول' : 'دوم'}` : '' }}</div></div><div class="rounded-xl border border-white/10 bg-white/[.05] p-3"><div class="text-xl font-black text-blue-300">{{matchCount}}</div><div class="text-[10px] text-slate-400">بازی‌های این روز</div></div><div class="rounded-xl border border-white/10 bg-white/[.05] p-3"><div class="text-xl font-black text-emerald-300">{{completedCount}}</div><div class="text-[10px] text-slate-400">انجام‌شده · {{ matchCount - completedCount }} مانده</div></div></div>
           </div>
 
           <!-- اکشن‌ها -->
@@ -269,6 +276,10 @@ async function onImportExcel(e: Event) {
         </div>
       </div>
 
+      <div v-if="twoDays" class="relative flex flex-wrap items-center gap-2 border-t border-white/10 px-4 py-3 sm:px-7">
+        <span class="ml-2 text-xs font-bold text-slate-300">روز برگزاری:</span>
+        <button v-for="day in [1, 2]" :key="day" type="button" class="rounded-lg px-4 py-2 text-sm font-bold transition" :class="selectedDay === day ? 'bg-white text-slate-900' : 'border border-white/20 text-white hover:bg-white/10'" @click="selectedDay = day">روز {{ day === 1 ? 'اول' : 'دوم' }}</button>
+      </div>
       <!-- تب‌ها -->
       <nav class="relative flex items-center gap-1 overflow-x-auto border-t border-white/10 bg-white/[.04] px-3 py-2.5">
         <button
@@ -290,11 +301,11 @@ async function onImportExcel(e: Event) {
     </section>
 
     <AthleteManager v-if="ui.tab === 'athletes'" />
-    <DrawPage v-else-if="ui.tab === 'draw'" />
-    <MatchesPage v-else-if="ui.tab === 'matches'" />
-    <StandingsPage v-else-if="ui.tab === 'standings'" />
+    <DrawPage v-else-if="ui.tab === 'draw'" :day="selectedDay" />
+    <MatchesPage v-else-if="ui.tab === 'matches'" :day="selectedDay" />
+    <StandingsPage v-else-if="ui.tab === 'standings'" :day="selectedDay" />
     <BracketPdfExport v-else-if="ui.tab === 'export'" />
-    <WeighInView v-else-if="ui.tab === 'weighIn'" />
+    <WeighInView v-else-if="ui.tab === 'weighIn'" :day="selectedDay" />
     <TournamentSettings v-else-if="ui.tab === 'settings'" />
 
     <!-- Toast -->

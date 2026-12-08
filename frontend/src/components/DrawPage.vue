@@ -25,7 +25,7 @@
         <div class="flex items-center justify-between mb-2">
           <h1 class="text-base font-bold text-slate-800">قرعه‌کشی مسابقات</h1>
           <span class="text-sm font-semibold text-slate-500">
-            {{ drawnCount }} از {{ weightSections.length }} وزن قرعه‌کشی شد
+            روز {{ day === 1 ? 'اول' : 'دوم' }} · {{ drawnCount }} از {{ weightSections.length }} وزن قرعه‌کشی شد
           </span>
         </div>
         <div class="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
@@ -415,6 +415,7 @@ import { savedSession, webApi } from '../webApi'
 import type { Tournament } from '../types'
 import MatchCard from './MatchCard.vue'
 import { WEIGHT_CATEGORIES } from '../data/categories'
+import { categoryDay, hasSecondDay, matchDay } from '../utils/tournamentDays'
 import {getCurrentWindow} from "@tauri-apps/api/window";
 
 const store = useTournamentStore()
@@ -578,17 +579,20 @@ function showToast(message: string, type: 'success' | 'warning' = 'success') {
 }
 
 const athletesAll = computed<any[]>(() => store.currentTournament?.athletes ?? [])
+const props = defineProps<{ day?: number }>()
+const day = computed(() => props.day ?? 1)
+const twoDays = computed(() => hasSecondDay(store.currentTournament))
 const eligibleAthletes = computed(() =>
     athletesAll.value.filter(
-        athlete => athlete?.weighIn?.status === 'passed'
+        athlete => athlete?.weighIn?.status === 'passed' && (!twoDays.value || categoryDay(store.currentTournament, athlete.weightCategory) === day.value)
     )
 )
-const allMatches = computed<any[]>(() => store.currentTournament?.matches ?? [])
+const allMatches = computed<any[]>(() => (store.currentTournament?.matches ?? []).filter(match => !twoDays.value || matchDay(store.currentTournament, match) === day.value))
 const hasMatches = computed(() => allMatches.value.length > 0)
 const outsideDraw = computed(() => {
   const drawn = new Set(allMatches.value.map((match) => normCat(match.weightCategory)))
   const placed = new Set(allMatches.value.flatMap((match) => [match.athlete1Id, match.athlete2Id]).filter(Boolean))
-  return athletesAll.value.filter((athlete) => drawn.has(normCat(athlete.weightCategory)) && !placed.has(athlete.id))
+  return athletesAll.value.filter((athlete) => (!twoDays.value || categoryDay(store.currentTournament, athlete.weightCategory) === day.value) && drawn.has(normCat(athlete.weightCategory)) && !placed.has(athlete.id))
 })
 
 function selectOutside(athlete: any) {
@@ -627,6 +631,11 @@ interface WeightSection {
 const weightSections = computed<WeightSection[]>(() => {
   // ۱) گروه‌بندی ورزشکارها بر اساس کلید نرمال‌شده (نه رشته خام)
   const groups = new Map<string, { rawCat: string; roster: any[] }>()
+  for (const athlete of athletesAll.value) {
+    if (!athlete?.weightCategory || (twoDays.value && categoryDay(store.currentTournament, athlete.weightCategory) !== day.value)) continue
+    const key = normCat(athlete.weightCategory)
+    if (!groups.has(key)) groups.set(key, { rawCat: String(athlete.weightCategory), roster: [] })
+  }
   for (const a of eligibleAthletes.value) {
     if (!a?.weightCategory) continue
 
@@ -911,7 +920,7 @@ async function drawOnServer(tournamentId: string, weightCategory?: string) {
 function confirmDrawAll() {
   if (seedsLoading.value || seedsError.value) return
   if (!guardRanked(weightSections.value)) return
-  if (hasMatches.value && !confirm('قرعه‌کشی مجدد کل جدول؟ تمام نتایج و براکت‌ها بازنشانی می‌شود.')) return
+  if (hasMatches.value && !confirm(twoDays.value ? 'قرعه‌کشی مجدد وزن‌های همین روز؟ نتایج و براکت‌های همین روز بازنشانی می‌شوند.' : 'قرعه‌کشی مجدد کل جدول؟ تمام نتایج و براکت‌ها بازنشانی می‌شود.')) return
   handleDrawAll()
 }
 
@@ -919,7 +928,15 @@ async function handleDrawAll() {
   const id = store.currentTournamentId
   if (!id) return
   const success = await runWithCinematic('قرعه‌کشی همه وزن‌ها', async () => {
-    if (savedSession()) await drawOnServer(id)
+    if (twoDays.value) {
+      for (const section of drawableSections.value) {
+        if (savedSession()) await drawOnServer(id, section.cat)
+        else {
+          const outcome = store.drawBracketForCategory(id, section.cat, drawType.value)
+          if (outcome?.error) throw new Error(outcome.error)
+        }
+      }
+    } else if (savedSession()) await drawOnServer(id)
     else {
       const outcome = store.drawBracket(id, drawType.value)
       if (outcome?.error) throw new Error(outcome.error)
