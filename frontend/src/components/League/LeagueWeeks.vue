@@ -5,7 +5,7 @@ import { useTournamentStore } from "../../stores/tournament";
 import { useUiStore } from "../../stores/ui";
 import type {Athlete, LeagueGroup, Tournament, Week} from "../../types";
 import { tournamentSeedsForGroup } from "../../utils/leagueRoster";
-import { loadWebLeagues, loadWebTournaments, webApi } from "../../webApi";
+import { loadWebLeagues, webApi } from "../../webApi";
 
 const leagueStore = useLeagueStore();
 const tournamentStore = useTournamentStore();
@@ -166,12 +166,13 @@ async function submitTournament() {
       return;
     }
 
-    const tournaments = await loadWebTournaments()
-    tournamentStore.tournaments.splice(0, tournamentStore.tournaments.length, ...tournaments as any)
-    tournamentStore.save()
+    tournamentStore.replaceFromServer(tournament as Tournament)
     closeForm();
   } catch (e: any) {
-    alert(e?.message || 'ساخت تورنومنت لیگ ناموفق بود')
+    const message = String(e?.message || '')
+    if (message.includes('<html>') || message.includes('502 Bad Gateway')) {
+      alert('سرور هنگام ساخت تورنومنت پاسخ نداد. پیش از تلاش دوباره، صفحه را تازه‌سازی کنید تا تورنومنت تکراری ساخته نشود.')
+    } else alert(message || 'ساخت تورنومنت لیگ ناموفق بود')
   } finally {
     submitting.value = false;
   }

@@ -815,7 +815,7 @@ func (s *Service) SyncRoster(ctx context.Context, leagueID, tournamentID string)
 			return nil, ErrRosterLocked
 		}
 	}
-	rows, err := s.db.Query(ctx, `SELECT la.id::text,la.profile_id::text,a.name,la.club_name,la.coach_name,la.weight_category,la.ranking,la.team_id::text FROM league_athletes la JOIN athletes a ON a.id=la.profile_id LEFT JOIN league_teams lt ON lt.id=la.team_id WHERE la.league_id=$1 AND la.active AND (la.group_id=$2 OR (la.group_id IS NULL AND lt.group_id=$2) OR $2::uuid IS NULL) ORDER BY a.name`, leagueID, t.GroupID)
+	rows, err := s.db.Query(ctx, `SELECT la.id::text,la.profile_id::text,a.name,la.club_name,la.coach_name,la.weight_category,la.ranking,la.team_id::text,a.is_active,a.gender FROM league_athletes la JOIN athletes a ON a.id=la.profile_id LEFT JOIN league_teams lt ON lt.id=la.team_id WHERE la.league_id=$1 AND la.active AND (la.group_id=$2 OR (la.group_id IS NULL AND lt.group_id=$2) OR $2::uuid IS NULL) ORDER BY a.name`, leagueID, t.GroupID)
 	if err != nil {
 		return nil, err
 	}
@@ -823,11 +823,13 @@ func (s *Service) SyncRoster(ctx context.Context, leagueID, tournamentID string)
 		id, profile, name, club, coach, weight string
 		ranking                                *int
 		teamID                                 *string
+		active                                 bool
+		gender                                 *string
 	}
 	seeds := []seed{}
 	for rows.Next() {
 		var x seed
-		if err = rows.Scan(&x.id, &x.profile, &x.name, &x.club, &x.coach, &x.weight, &x.ranking, &x.teamID); err != nil {
+		if err = rows.Scan(&x.id, &x.profile, &x.name, &x.club, &x.coach, &x.weight, &x.ranking, &x.teamID, &x.active, &x.gender); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -848,45 +850,57 @@ func (s *Service) SyncRoster(ctx context.Context, leagueID, tournamentID string)
 		}
 	}
 	existing := map[string]tournaments.TournamentAthlete{}
+	nextNumber := 1
 	for _, a := range t.Athletes {
 		if a.ProfileID != nil {
 			existing[*a.ProfileID] = a
 		}
+		if a.Number >= nextNumber {
+			nextNumber = a.Number + 1
+		}
 	}
+	updated := make([]tournaments.TournamentAthlete, 0, len(t.Athletes)+len(seeds))
 	for _, x := range seeds {
+		if !x.active || x.gender == nil || *x.gender != string(t.Gender) || !tournaments.IsValidWeightCategory(t.AgeCategory, t.Gender, x.weight) {
+			return nil, fmt.Errorf("%w: athlete %s is inactive or incompatible with this tournament", ErrInvalid, x.name)
+		}
 		if old, ok := existing[x.profile]; ok {
-			// Refresh already-created, unlocked weeks as well as new snapshots.
-			if _, err = s.db.Exec(ctx, `UPDATE tournament_entries SET data=jsonb_set(jsonb_set(jsonb_set(jsonb_set(data,'{ranking}',COALESCE(to_jsonb($3::int),'null'::jsonb)),'{coach}',to_jsonb($4::text)),'{club}',to_jsonb($5::text)),'{teamId}',COALESCE(to_jsonb($6::text),'null'::jsonb)) WHERE tournament_id=$1 AND athlete_id=$2`, t.ID, old.ID, x.ranking, x.coach, x.club, x.teamID); err != nil {
-				return nil, err
-			}
+			old.Ranking, old.Coach, old.Club, old.TeamID = x.ranking, x.coach, x.club, x.teamID
+			updated = append(updated, old)
 			continue
 		}
 		pid := x.profile
-		created, addErr := ts.AddAthlete(ctx, t.ID, tournaments.AddAthleteInput{ID: x.id, ProfileID: &pid, TeamID: x.teamID, Name: x.name, Club: x.club, Coach: x.coach, WeightCategory: x.weight, Ranking: x.ranking})
-		if addErr != nil {
-			return nil, addErr
-		}
-		// League membership, not the global profile's club, determines this entry's affiliation.
-		_, err = s.db.Exec(ctx, `UPDATE tournament_entries SET data=jsonb_set(jsonb_set(data,'{club}',to_jsonb($3::text)),'{coach}',to_jsonb($4::text)) WHERE tournament_id=$1 AND athlete_id=$2`, t.ID, created.ID, x.club, x.coach)
-		if err != nil {
-			return nil, err
-		}
-	}
-	// Removed or deactivated league athletes disappear only while the tournament is still unlocked.
-	allowed := map[string]bool{}
-	for _, x := range seeds {
-		allowed[x.profile] = true
-	}
-	t, err = ts.GetByID(ctx, t.ID)
-	if err != nil {
-		return nil, err
+		updated = append(updated, tournaments.TournamentAthlete{
+			ID: x.id, ProfileID: &pid, TeamID: x.teamID, Number: nextNumber,
+			Name: x.name, Club: x.club, Coach: x.coach, WeightCategory: x.weight, Ranking: x.ranking,
+			WeighIn: &tournaments.WeighIn{Status: tournaments.WeighInPending, Attempts: []tournaments.WeighInAttempt{}},
+		})
+		nextNumber++
 	}
 	for _, a := range t.Athletes {
-		if a.ProfileID != nil && !allowed[*a.ProfileID] {
-			if err = ts.RemoveAthlete(ctx, t.ID, a.ID); err != nil {
-				return nil, err
-			}
+		if a.ProfileID == nil {
+			updated = append(updated, a)
 		}
+	}
+	ranks := map[string]map[int]bool{}
+	for _, a := range updated {
+		if a.Ranking == nil {
+			continue
+		}
+		if *a.Ranking <= 0 {
+			return nil, fmt.Errorf("%w: invalid ranking for %s", ErrInvalid, a.Name)
+		}
+		if ranks[a.WeightCategory] == nil {
+			ranks[a.WeightCategory] = map[int]bool{}
+		}
+		if ranks[a.WeightCategory][*a.Ranking] {
+			return nil, fmt.Errorf("%w: duplicate ranking %d in %s", ErrInvalid, *a.Ranking, a.WeightCategory)
+		}
+		ranks[a.WeightCategory][*a.Ranking] = true
+	}
+	t.Athletes = updated
+	if err = tournaments.NewTournamentRepository(s.db, s.organizationID).Update(ctx, t); err != nil {
+		return nil, err
 	}
 	return ts.GetByID(ctx, t.ID)
 }
