@@ -12,7 +12,7 @@
             <div class="flex items-center justify-between"><b dir="ltr" class="text-xl font-black text-blue-800">{{ matchLabel(match) }}</b><span class="text-xs text-emerald-700">روز {{ match.day ?? 1 }} · در حال اجرا</span></div>
             <div class="mt-1 text-sm text-blue-700">{{ athleteMap.get(match.athlete1Id ?? '')?.name ?? '—' }}</div>
             <div class="text-sm text-red-700">{{ athleteMap.get(match.athlete2Id ?? '')?.name ?? '—' }}</div>
-            <div class="mt-1 text-xs text-slate-600">وزن {{ match.weightCategory }} · ادامه ثبت امتیاز ←</div>
+            <div class="mt-1 text-xs text-slate-600">{{ weightLabel(match.weightCategory) }} · ادامه ثبت امتیاز ←</div>
           </button>
         </div>
       </div>
@@ -36,7 +36,7 @@
           :class="selectedCategory === b.cat
           ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
           : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300 hover:bg-blue-50/50'"
-      >{{ b.cat }}</button>
+      >{{ weightLabel(b.cat) }}</button>
     </div>
 
     <div v-if="!hasMatches" class="text-center text-slate-400 py-16">
@@ -52,7 +52,7 @@
       <!-- هدر -->
       <div class="flex items-center gap-2.5 px-4 py-3 bg-gradient-to-l from-slate-50 to-white border-b border-slate-200">
         <span class="bg-gradient-to-l from-blue-600 to-blue-500 text-white font-bold text-[13px] px-3.5 py-1 rounded-full shadow-sm">
-          وزن {{ b.cat }}
+          {{ weightLabel(b.cat) }}
         </span>
         <span class="text-[11px] text-slate-400">{{ b.athleteCount }} شرکت‌کننده</span>
         <span v-if="b.finished" class="mr-auto text-xs text-emerald-600 font-semibold bg-emerald-50 px-2.5 py-1 rounded-full">
@@ -215,6 +215,7 @@ import MatchResultDetails from './MatchResultDetails.vue'
 import { webApi } from '../webApi'
 import type { Athlete, Match } from '../types'
 import { hasSecondDay, matchDay } from '../utils/tournamentDays'
+import { weightCategoryLabel, weightCategoryNumber } from '../utils/weightCategoryLabel'
 
 const props = defineProps<{ publicTournament?: { athletes: Athlete[]; matches: Match[]; leagueId?: string | null }; day?: number }>()
 
@@ -296,6 +297,7 @@ function editFromDetails(matchId: string) {
 }
 
 const store = useTournamentStore()
+const weightLabel = (category: string) => weightCategoryLabel(store.currentTournament?.ageCategory, store.currentTournament?.gender, category)
 const activeMatchId = ref<string | null>(null)
 const detailsMatchId = ref<string | null>(null)
 
@@ -451,7 +453,7 @@ const brackets = computed(() => {
     })
   }
 
-  return out.sort((a, b) => weightSortValue(a.cat) - weightSortValue(b.cat))
+  return out.sort((a, b) => (weightCategoryNumber(store.currentTournament?.ageCategory, store.currentTournament?.gender, a.cat) ?? 999) - (weightCategoryNumber(store.currentTournament?.ageCategory, store.currentTournament?.gender, b.cat) ?? 999) || weightSortValue(a.cat) - weightSortValue(b.cat))
 })
 
 /* zoom جدا نگه داشته شده تا تغییر عرض، محاسبات سنگین را دوباره اجرا نکند */

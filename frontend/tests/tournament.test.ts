@@ -11,6 +11,7 @@ import { useTournamentStore } from '../src/stores/tournament'
 import { useLeagueStore } from '../src/stores/league'
 import type { Athlete } from '../src/types'
 import { tournamentSeedsForGroup } from '../src/utils/leagueRoster'
+import { weightCategoryLabel, weightCategoryNumber } from '../src/utils/weightCategoryLabel'
 import { categoryDay, hasSecondDay, matchDay } from '../src/utils/tournamentDays'
 
 const categories = ['-54', '-58', '-63', '-68', '-74', '-80', '-87', '+87']
@@ -24,6 +25,16 @@ test('two-day views use saved weight assignments and keep legacy match days comp
   assert.equal(matchDay(tournament, { weightCategory: '-58' }), 2)
   assert.equal(matchDay(tournament, { weightCategory: '-58', day: 1 }), 1)
   assert.equal(categoryDay({ settings: { schedule: { days: [{ day: 1 }] } } } as any, '-58'), 1)
+})
+
+test('weight numbers stay official across odd and even tournament days', () => {
+  assert.equal(weightCategoryNumber('نوجوانان', 'male', '-45'), 1)
+  assert.equal(weightCategoryNumber('نوجوانان', 'male', '-48'), 2)
+  assert.equal(weightCategoryNumber('نوجوانان', 'male', '-51'), 3)
+  assert.equal(weightCategoryNumber('نوجوانان', 'male', '-55'), 4)
+  assert.equal(weightCategoryLabel('نوجوانان', 'male', '-55'), 'وزن ۴ (-55 کیلوگرم)')
+  assert.equal(checkWeight(45, '-48', ['-45', '-48', '-51', '-55']).ok, false)
+  assert.equal(checkWeight(45.1, '-48', ['-45', '-48', '-51', '-55']).ok, true)
 })
 
 test('weight boundaries agree with the desktop contract', () => {
