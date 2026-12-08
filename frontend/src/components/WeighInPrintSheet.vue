@@ -38,7 +38,7 @@
             <td class="number">{{ fa(athlete.number) }}</td>
             <td class="name">{{ athlete.name }}</td>
             <td class="club">{{ athlete.club || '—' }}</td>
-            <td v-if="mode === 'club'" class="weight">{{ athlete.weightCategory }}</td>
+            <td v-if="mode === 'club'" class="weight">{{ weightLabel(athlete.weightCategory) }}</td>
             <td v-for="attempt in attemptColumns" :key="attempt"></td>
             <td class="weigh-print-result"><span>□ تأیید</span><span>□ رد</span></td>
           </tr>
@@ -53,6 +53,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Athlete, Tournament } from '../types'
+import { weightCategoryLabel } from '../utils/weightCategoryLabel'
 const props = defineProps<{
   tournament: Tournament | null
   groups: { weight: string; label: string; athletes: Athlete[] }[]
@@ -67,6 +68,7 @@ const printDate = computed(() => {
   const date = (props.tournament as any)?.settings?.schedule?.days?.find((item: any) => item.day === props.day)?.date ?? props.tournament?.date
   return date ? new Date(date).toLocaleDateString('fa-IR') : '................'
 })
+const weightLabel = (category: string) => weightCategoryLabel(props.tournament?.ageCategory, props.tournament?.gender, category)
 </script>
 
 <style>

@@ -232,7 +232,9 @@
           >
             <td colspan="9" class="px-4 py-2">
               <div class="flex flex-wrap items-center gap-2">
-                <!-- محتوای فعلی هدر گروه تو -->
+                <strong class="text-sm text-slate-800">{{ groupBy === 'club' ? group.label : weightLabel(group.weight) }}</strong>
+                <span class="rounded-full bg-white px-2 py-0.5 text-xs text-slate-600">{{ toFa(group.athletes.length) }} ورزشکار</span>
+                <span class="text-xs text-slate-500">{{ toFa(group.done) }} وزن‌کشی‌شده</span>
               </div>
             </td>
           </tr>
@@ -689,6 +691,7 @@ import { parseCategory, checkWeight, MAX_ATTEMPTS, TOLERANCE_KG } from '../utils
 import WeighInPrintSheet from './WeighInPrintSheet.vue'
 import { weighInNumbers } from '../utils/weighInNumbers'
 import { webApi } from '../webApi'
+import { weightCategoryLabel } from '../utils/weightCategoryLabel'
 import { categoryDay, hasSecondDay } from '../utils/tournamentDays'
 
 const store = useTournamentStore()
@@ -881,15 +884,15 @@ const weights = computed(() => allWeights.value.filter(weight => !twoDays.value 
 
 const weightIndex = computed(() => {
   const map = {}
-  weights.value.forEach((w, i) => { map[String(w)] = i + 1 })
+  allWeights.value.forEach((w, i) => { map[String(w)] = i + 1 })
   return map
 })
 
 function weightNo(w) { return weightIndex.value[String(w)] ?? null }
 function weightLabel(w) {
   if (!w) return ''
-  const n = weightNo(w)
-  return n ? `وزن ${toFa(n)} (${w} kg)` : `${w} kg`
+  const tournament = store.currentTournament
+  return weightCategoryLabel(tournament?.ageCategory, tournament?.gender, String(w))
 }
 function toFa(n) {
   if (n == null) return ''
@@ -939,7 +942,7 @@ function limitInfo(category) {
 /* ---------- حد مجاز و بازه وزنی ---------- */
 function getCategoryLimits(cat) {
   if (!cat) return null
-  const list = weights.value
+  const list = allWeights.value
   const idx = list.indexOf(cat)
   const isPlus = String(cat).startsWith('+')
   const limitNum = weightNum(cat)
@@ -1124,11 +1127,11 @@ function isComplete(w) { return store.isCategoryWeighInComplete(tid.value, w) }
 
 const weightStats = computed(() =>
     weights.value
-        .map((w, i) => {
+        .map((w) => {
           const list = athletes.value.filter((a) => String(a.weightCategory) === String(w))
           return {
             weight: w,
-            index: i + 1,
+            index: weightNo(w),
             count: list.length,
             done: list.filter(isFinal).length,
             approvable: list.filter(a => statusOf(a) !== 'passed').length,
@@ -1159,11 +1162,11 @@ const isValidWeight = computed(() => {
 const preview = computed(() => {
   if (!active.value || !isValidWeight.value) return null
 
-  // ارسال weights.value به عنوان آرگومان سوم
+  // اعتبارسنجی همیشه با ترتیب کامل اوزان انجام می‌شود، حتی در مسابقهٔ دو‌روزه.
   const result = checkWeight(
       Number(weightInputValue.value),
       active.value.weightCategory,
-      weights.value
+      allWeights.value
   )
 
   return {
