@@ -29,7 +29,7 @@ export const useUiStore = defineStore("ui", () => {
     const poomsaeEventId = ref('');
     const poomsaeDivisionId = ref('');
     const poomsaeTab = ref<PoomsaeTab>('athletes');
-    const tab = ref<TournamentTab>("athletes");
+    const tab = ref<TournamentTab>("settings");
     const leagueTab = ref<LeagueTab>("setup");
     const poomsaeLeagueId = ref('');
     const poomsaeLeagueTab = ref<PoomsaeLeagueTab>('overview');
@@ -37,13 +37,14 @@ export const useUiStore = defineStore("ui", () => {
 
     function goHome() {
         page.value = "home";
-        tab.value = "athletes";
+        tab.value = "settings";
         leagueTab.value = "setup";
         poomsaeLeagueTab.value = 'overview';
         teamTab.value = "teams";
     }
 
     function goTournament() {
+        tab.value = "settings";
         page.value = "tournament";
     }
 

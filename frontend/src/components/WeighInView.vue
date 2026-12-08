@@ -22,7 +22,7 @@
         🖨️ پیش‌نمایش فرم خام
       </button>
       <button
-          v-if="athletes.length"
+          v-if="athletes.length && !twoDays"
           type="button"
           :disabled="bulkApproving || countByStatus.pending + countByStatus.failed === 0"
           class="mr-auto rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
@@ -671,6 +671,9 @@
         v-if="printOpen"
         :tournament="store.currentTournament"
         :groups="printGroups"
+        :mode="printMode"
+        :day="props.day"
+        @change-mode="printMode = $event"
         :max-attempts="printMaxAttempts"
         @close="printOpen = false"
         @print="printCurrentSheet"
@@ -686,9 +689,12 @@ import { parseCategory, checkWeight, MAX_ATTEMPTS, TOLERANCE_KG } from '../utils
 import WeighInPrintSheet from './WeighInPrintSheet.vue'
 import { weighInNumbers } from '../utils/weighInNumbers'
 import { webApi } from '../webApi'
+import { categoryDay, hasSecondDay } from '../utils/tournamentDays'
 
 const store = useTournamentStore()
-const athletes = computed(() => store.currentTournament?.athletes ?? [])
+const props = defineProps({ day: { type: Number, default: 1 } })
+const twoDays = computed(() => hasSecondDay(store.currentTournament))
+const athletes = computed(() => (store.currentTournament?.athletes ?? []).filter(a => !twoDays.value || categoryDay(store.currentTournament, a.weightCategory) === props.day))
 const tid = computed(() => store.currentTournamentId)
 
 /* ---------- فیلترها ---------- */
@@ -701,16 +707,28 @@ const searchInput = ref(null)
 const bulkApproving = ref(false)
 const bulkApprovingCategory = ref('')
 const printOpen = ref(false)
+const printMode = ref('club')
 const printMaxAttempts = ref(MAX_ATTEMPTS)
-const athleteNumbers = computed(() => weighInNumbers(athletes.value, weights.value))
+const athleteNumbers = computed(() => weighInNumbers(store.currentTournament?.athletes ?? [], allWeights.value))
 function displayNumber(athlete) { return athleteNumbers.value.get(athlete.id) ?? 0 }
-const printGroups = computed(() => weights.value.map(weight => ({
-  weight,
-  label: weightLabel(weight),
-  athletes: athletes.value.filter(a => a.weightCategory === weight)
-    .sort((a, b) => displayNumber(a) - displayNumber(b))
-    .map(a => ({ ...a, number: displayNumber(a) })),
-})).filter(group => group.athletes.length))
+const printGroups = computed(() => {
+  if (printMode.value === 'club') {
+    const groups = new Map()
+    for (const athlete of athletes.value) {
+      const label = String(athlete.club || athlete.coach || 'بازیکنان آزاد').trim()
+      if (!groups.has(label)) groups.set(label, [])
+      groups.get(label).push({ ...athlete, number: displayNumber(athlete) })
+    }
+    return [...groups.entries()].sort(([a], [b]) => faCollator.compare(a, b)).map(([label, list]) => ({ weight: label, label, athletes: list.sort((a, b) => displayNumber(a) - displayNumber(b)) }))
+  }
+  return weights.value.map(weight => ({
+    weight,
+    label: weightLabel(weight),
+    athletes: athletes.value.filter(a => a.weightCategory === weight)
+      .sort((a, b) => displayNumber(a) - displayNumber(b))
+      .map(a => ({ ...a, number: displayNumber(a) })),
+  })).filter(group => group.athletes.length)
+})
 
 function printBlankSheet() {
   printOpen.value = true
@@ -854,11 +872,12 @@ function compareByWeightThenStatusThenName(a, b) {
   )
 }
 
-const weights = computed(() => {
+const allWeights = computed(() => {
   const t = store.currentTournament
   if (!t) return []
   return WEIGHT_CATEGORIES[t.ageCategory]?.[t.gender] ?? []
 })
+const weights = computed(() => allWeights.value.filter(weight => !twoDays.value || categoryDay(store.currentTournament, weight) === props.day))
 
 const weightIndex = computed(() => {
   const map = {}

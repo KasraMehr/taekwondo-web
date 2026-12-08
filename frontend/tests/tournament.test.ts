@@ -11,9 +11,20 @@ import { useTournamentStore } from '../src/stores/tournament'
 import { useLeagueStore } from '../src/stores/league'
 import type { Athlete } from '../src/types'
 import { tournamentSeedsForGroup } from '../src/utils/leagueRoster'
+import { categoryDay, hasSecondDay, matchDay } from '../src/utils/tournamentDays'
 
 const categories = ['-54', '-58', '-63', '-68', '-74', '-80', '-87', '+87']
 const athlete = (i: number): Athlete => ({ id: crypto.randomUUID(), name: `Athlete ${i}`, club: `Club ${i}`, weightCategory: '-54', ranking: i })
+
+test('two-day views use saved weight assignments and keep legacy match days compatible', () => {
+  const tournament: any = { settings: { schedule: { days: [{ day: 1 }, { day: 2 }], categoryDays: { '-54': 1, '-58': 2 } } } }
+  assert.equal(hasSecondDay(tournament), true)
+  assert.equal(categoryDay(tournament, '-54'), 1)
+  assert.equal(categoryDay(tournament, '-58'), 2)
+  assert.equal(matchDay(tournament, { weightCategory: '-58' }), 2)
+  assert.equal(matchDay(tournament, { weightCategory: '-58', day: 1 }), 1)
+  assert.equal(categoryDay({ settings: { schedule: { days: [{ day: 1 }] } } } as any, '-58'), 1)
+})
 
 test('weight boundaries agree with the desktop contract', () => {
   for (const [weight, ok] of [[54, false], [54.001, true], [58, true], [58.2, true], [58.201, false]] as const)
